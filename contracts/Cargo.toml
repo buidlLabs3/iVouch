@@ -1,0 +1,40 @@
+[package]
+name = "vouch-escrow-lock"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "vouch_escrow_lock"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vouch-escrow-lock"
+path = "src/main.rs"
+required-features = ["onchain"]
+
+[features]
+default = []
+onchain = []
+
+[dependencies]
+ckb-hash = { version = "=1.1.0", default-features = false, features = ["ckb-contract"] }
+ckb-std = { version = "=1.1.0", default-features = false, features = ["allocator", "ckb-types"] }
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "arithmetic"] }
+
+# 0.11.0 is the newest ckb-testtool line whose ckb dependency set resolves as a
+# single coherent version under the pinned toolchain. The artifact format is
+# unchanged, so the test VM runs the same release binary that is deployed.
+[dev-dependencies]
+ckb-testtool = "=0.11.0"
+k256 = { version = "=0.14.0", features = ["ecdsa", "arithmetic", "std"] }
+
+[profile.release]
+codegen-units = 1
+panic = "abort"
+lto = true
+opt-level = "z"
+strip = true
+overflow-checks = false
+incremental = false

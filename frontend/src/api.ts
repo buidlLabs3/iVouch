@@ -1,0 +1,341 @@
+export type DealState = "DRAFT" | "AWAITING_FUND" | "FUNDED" | "RELEASED" | "REFUNDED" | "DISPUTED";
+
+export interface Wallet {
+  id: string;
+  type: "telegram" | "ckb";
+  label: string | null;
+  address: string;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+export interface User {
+  id: string;
+  telegramId: string;
+  telegramUsername?: string | null;
+  vouchName: string | null;
+  photoUrl?: string | null;
+  firstName: string;
+  lastName: string | null;
+  ckbAddress: string | null;
+  fiberPubkey: string | null;
+  wallets: Wallet[];
+  isArbiter?: boolean;
+}
+
+export interface PublicUser {
+  id: string;
+  vouchName: string | null;
+  firstName: string;
+}
+
+export interface Listing {
+  id: string;
+  title: string;
+  description: string;
+  priceUsd: string;
+  currency: string;
+  seller: PublicUser;
+  shareUrl: string;
+  status?: "ACTIVE" | "HIDDEN" | "SOLD";
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface Deal {
+  id: string;
+  listingId: string;
+  buyerId: string;
+  sellerId: string;
+  state: DealState;
+  escrowAddress: string;
+  escrowMinimumCapacityShannons: string;
+  escrowTimeoutBlock: string;
+  amountUsd: string;
+  currency: string;
+  timeoutAt: string;
+  fundedAt: string | null;
+  releasedAt: string | null;
+  refundedAt: string | null;
+  fundingTxHash: string | null;
+  fundingOutputIndex: string | null;
+  releaseTxHash: string | null;
+  releaseDestination: "SELLER" | "PLATFORM" | null;
+  refundTxHash: string | null;
+  payoutPaymentHash: string | null;
+  payoutConfirmedAt: string | null;
+  payoutAttempts: number;
+  invoiceSubmitted: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DealDetail extends Deal {
+  listing: { id: string; title: string; description: string; priceUsd: string; currency: string };
+  buyer: PublicUser;
+  seller: PublicUser & { fiberPubkey: string | null };
+  dispute: {
+    reason: string;
+    openedById: string;
+    resolution: "RELEASE" | "REFUND" | null;
+    pendingResolution?: "RELEASE" | "REFUND" | null;
+  } | null;
+}
+
+export interface Message {
+  id: string;
+  dealId: string;
+  senderId: string | null;
+  body: string;
+  kind: "TEXT" | "ORDER" | "SYSTEM";
+  createdAt: string;
+}
+
+export interface Receipt {
+  id: string;
+  dealId: string;
+  payload: Record<string, string | number | boolean | null>;
+  htmlPath: string;
+}
+
+export interface FundingInstructions {
+  dealId: string;
+  state: DealState;
+  fundingAddress: string;
+  amount: string;
+  amountHex: string;
+  currency: string;
+  rusdTypeScript: { code_hash: string; hash_type: string; args: string };
+  minimumCkbCapacityShannons: string;
+  minimumCkbCapacity: string;
+  timeoutAt: string;
+}
+
+export interface AppConfig {
+  network: string;
+  botUsername: string | null;
+  escrowConfigured: boolean;
+  dealTimeoutHours: number;
+  rusdDecimals: number;
+}
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+
+  public constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export class NoInitDataError extends Error {
+  public constructor() {
+    super("Open Vouch from Telegram to sign in.");
+    this.name = "NoInitDataError";
+  }
+}
+
+interface RequestOptions {
+  body?: unknown;
+  idempotencyKey?: string;
+  auth?: boolean;
+}
+
+const parseError = async (response: Response): Promise<ApiError> => {
+  let code = "request_failed";
+  let message = "The request could not be completed.";
+  try {
+    const payload = (await response.json()) as { error?: unknown; message?: unknown };
+    if (typeof payload.error === "string") code = payload.error;
+    if (typeof payload.message === "string") message = payload.message;
+  } catch {
+    // Non-JSON error body: keep the generic message.
+  }
+  return new ApiError(response.status, code, message);
+};
+
+export class ApiClient {
+  private readonly initData: string;
+  private readonly base: string;
+  private accessToken: string | null = null;
+  private refreshing: Promise<void> | null = null;
+
+  public constructor(initDataValue: string, base = "") {
+    this.initData = initDataValue;
+    this.base = base;
+  }
+
+  public async authenticate(): Promise<User> {
+    if (!this.initData) throw new NoInitDataError();
+    const result = await this.request<{ accessToken: string }>("POST", "/api/auth/telegram", {
+      body: { initData: this.initData },
+      auth: false
+    });
+    this.accessToken = result.accessToken;
+    return this.me();
+  }
+
+  public async me(): Promise<User> {
+    return this.request<User>("GET", "/api/me");
+  }
+
+  public async updateProfile(patch: { vouchName?: string; ckbAddress?: string | null; fiberPubkey?: string | null; wallets?: Array<{ id?: string; type: "telegram" | "ckb"; label?: string | null; address: string; isDefault?: boolean }> }): Promise<User> {
+    return this.request<User>("PATCH", "/api/me", { body: patch });
+  }
+
+  public async config(): Promise<AppConfig> {
+    return this.request<AppConfig>("GET", "/api/config", { auth: false });
+  }
+
+  public async listings(cursor?: string): Promise<Page<Listing>> {
+    const query = new URLSearchParams({ limit: "20" });
+    if (cursor) query.set("cursor", cursor);
+    return this.request<Page<Listing>>("GET", "/api/listings?" + query.toString(), { auth: false });
+  }
+
+  public async myListings(cursor?: string): Promise<Page<Listing>> {
+    const query = new URLSearchParams({ limit: "20" });
+    if (cursor) query.set("cursor", cursor);
+    return this.request<Page<Listing>>("GET", "/api/me/listings?" + query.toString());
+  }
+
+  public async listing(id: string): Promise<Listing> {
+    return this.request<Listing>("GET", "/api/listings/" + encodeURIComponent(id), { auth: false });
+  }
+
+  public async createListing(input: { title: string; description: string; priceUsd: string }): Promise<Listing> {
+    return this.request<Listing>("POST", "/api/listings", { body: input });
+  }
+
+  public async updateListing(id: string, patch: { title?: string; description?: string; priceUsd?: string; status?: "ACTIVE" | "HIDDEN" }): Promise<Listing> {
+    return this.request<Listing>("PATCH", "/api/listings/" + encodeURIComponent(id), { body: patch });
+  }
+
+  public async createDeal(listingId: string, idempotencyKey: string): Promise<Deal> {
+    return this.request<Deal>("POST", "/api/listings/" + encodeURIComponent(listingId) + "/deals", { idempotencyKey });
+  }
+
+  public async deals(state?: DealState): Promise<Page<DealDetail>> {
+    const query = new URLSearchParams({ limit: "20" });
+    if (state) query.set("state", state);
+    return this.request("GET", "/api/deals?" + query.toString());
+  }
+
+  public async deal(id: string): Promise<DealDetail> {
+    return this.request<DealDetail>("GET", "/api/deals/" + encodeURIComponent(id));
+  }
+
+  public async requestPayment(id: string, idempotencyKey: string): Promise<FundingInstructions> {
+    return this.request<FundingInstructions>("POST", "/api/deals/" + encodeURIComponent(id) + "/payments", { idempotencyKey, body: {} });
+  }
+
+  public async messages(id: string): Promise<Page<Message>> {
+    return this.request<Page<Message>>("GET", "/api/deals/" + encodeURIComponent(id) + "/messages?limit=100");
+  }
+
+  public async sendMessage(id: string, body: string): Promise<Message> {
+    return this.request<Message>("POST", "/api/deals/" + encodeURIComponent(id) + "/messages", { body: { body } });
+  }
+
+  public async submitInvoice(id: string, invoice: string): Promise<void> {
+    await this.request<void>("POST", "/api/deals/" + encodeURIComponent(id) + "/payout-invoice", { body: { invoice } });
+  }
+
+  public async releaseChallenge(id: string, mode: "seller" | "platform" = "seller"): Promise<{
+    message: string;
+    mode: "seller" | "platform";
+    signingMethod: string;
+    requiredSignatures: string[];
+  }> {
+    return this.request("GET", "/api/deals/" + encodeURIComponent(id) + "/release-challenge?mode=" + mode);
+  }
+
+  public async refundChallenge(id: string): Promise<{ message: string; signingMethod: string; requiredSignatures: string[] }> {
+    return this.request("GET", "/api/deals/" + encodeURIComponent(id) + "/refund-challenge");
+  }
+
+  public async release(
+    id: string,
+    idempotencyKey: string,
+    signatures: { buyerSignature: string; sellerSignature?: string; platformSignature?: string }
+  ): Promise<{ dealId: string; releaseTxHash: string; confirmationPending: boolean }> {
+    return this.request("POST", "/api/deals/" + encodeURIComponent(id) + "/release", { idempotencyKey, body: signatures });
+  }
+
+  public async openDispute(id: string, idempotencyKey: string, reason: string): Promise<{ id: string }> {
+    return this.request("POST", "/api/deals/" + encodeURIComponent(id) + "/disputes", { idempotencyKey, body: { reason } });
+  }
+
+  public async resolveDispute(
+    id: string,
+    resolution: "RELEASE" | "REFUND",
+    signatures?: { buyerSignature?: string; sellerSignature?: string; platformSignature?: string }
+  ): Promise<{ dealId: string; resolution: string; transactionHash: string }> {
+    return this.request("POST", "/api/deals/" + encodeURIComponent(id) + "/disputes/resolve", {
+      body: { resolution, ...signatures }
+    });
+  }
+
+  public async receiptForDeal(id: string): Promise<Receipt> {
+    return this.request<Receipt>("GET", "/api/deals/" + encodeURIComponent(id) + "/receipt");
+  }
+
+  public async shareReceipt(receiptId: string): Promise<{ url: string; expiresAt: string }> {
+    return this.request("POST", "/api/receipts/" + encodeURIComponent(receiptId) + "/share", { body: {} });
+  }
+
+  private async refresh(): Promise<void> {
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        const response = await fetch(this.base + "/api/auth/refresh", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-telegram-init-data": this.initData },
+          body: "{}",
+          credentials: "same-origin"
+        });
+        if (!response.ok) throw await parseError(response);
+        const payload = (await response.json()) as { accessToken: string };
+        this.accessToken = payload.accessToken;
+      })().finally(() => {
+        this.refreshing = null;
+      });
+    }
+    await this.refreshing;
+  }
+
+  private async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+    const send = async (): Promise<Response> => {
+      const headers: Record<string, string> = { "x-telegram-init-data": this.initData };
+      if (options.body !== undefined) headers["content-type"] = "application/json";
+      if (this.accessToken && options.auth !== false) headers["authorization"] = "Bearer " + this.accessToken;
+      if (options.idempotencyKey) headers["idempotency-key"] = options.idempotencyKey;
+      return fetch(this.base + path, {
+        method,
+        headers,
+        credentials: "same-origin",
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {})
+      });
+    };
+    let response = await send();
+    if (response.status === 401 && options.auth !== false && this.initData) {
+      await this.refresh();
+      response = await send();
+    }
+    if (!response.ok) throw await parseError(response);
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  }
+}
+
+export const newIdempotencyKey = (prefix: string): string => {
+  const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return prefix + "_" + random;
+};

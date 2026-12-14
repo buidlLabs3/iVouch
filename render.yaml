@@ -1,0 +1,63 @@
+services:
+  - type: web
+    name: vouch-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    envVars:
+      - key: NODE_ENV
+        value: development
+      - key: HOST
+        value: 0.0.0.0
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        value: Ivouch_bot
+      - key: TELEGRAM_WEBHOOK_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_PATH_SECRET
+        sync: false
+      - key: TELEGRAM_WEBHOOK_ENABLED
+        value: "false"
+      - key: JWT_SECRET
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: CKB_RPC_URL
+        value: https://testnet.ckbapp.dev/
+      - key: CKB_INDEXER_URL
+        value: https://testnet.ckbapp.dev/
+      - key: CKB_NETWORK
+        value: testnet
+      - key: RUSD_DECIMALS
+        value: "8"
+      - key: RUSD_CELL_DEP_TX_HASH
+        value: 0xed7d65b9ad3d99657e37c4285d585fea8a5fcaf58165d54dacf90243f911548b
+      - key: RUSD_CELL_DEP_INDEX
+        value: 0x0
+      - key: ESCROW_SCRIPT_CODE_HASH
+        value: 0x808ed78dc804f529f407e9e62575eb4bf2cb92e20e6b52e84c580f065a840512
+      - key: ESCROW_SCRIPT_HASH_TYPE
+        value: type
+      - key: ESCROW_CELL_DEP_TX_HASH
+        value: 0x9ca26702dec253c96facd5b41f5c556bed4ea5c1b800b186f81f3fae5935de72
+      - key: ESCROW_CELL_DEP_INDEX
+        value: 0x0
+      - key: ESCROW_PLATFORM_LOCK_HASH
+        value: 0x25298138b59459c9b0b2a086ca1f80e54e7d9b9f
+      - key: DEAL_TIMEOUT_HOURS
+        value: "72"
+      - key: ACCESS_TOKEN_TTL_SECONDS
+        value: "900"
+      - key: REFRESH_TOKEN_TTL_SECONDS
+        value: "2592000"
+      - key: RATE_LIMIT_MAX
+        value: "60"
+      - key: RUSD_TYPE_SCRIPT
+        value: '{"code_hash":"0x1142755a044bf2ee358cba9f2da187ce928c91cd4dc8692ded0337efa677d21a","hash_type":"type","args":"0x878fcc6f1f08d48e87bb1c3b3d5083f23f8a39c5d5c764f253b55b998526439b"}'

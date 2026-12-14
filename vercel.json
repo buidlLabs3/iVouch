@@ -1,0 +1,10 @@
+{
+  "buildCommand": "npm run build:webapp",
+  "outputDirectory": "frontend/dist",
+  "framework": null,
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://vouch-backend-ie5a.onrender.com/api/:path*" },
+    { "source": "/telegram/:path*", "destination": "https://vouch-backend-ie5a.onrender.com/telegram/:path*" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

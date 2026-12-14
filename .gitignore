@@ -1,0 +1,24 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+frontend/dist/
+coverage/
+.data/
+*.log
+*.pem
+*.key
+contracts/target/
+fiber-data/
+.vercel
+
+# Keep the push clean: no markdown docs, mockups, backups, or build artifacts
+*.md
+Dockerfile.bak
+ui/
+docs/
+.vercel/
+dist/
+frontend/dist/
+contracts/target/
