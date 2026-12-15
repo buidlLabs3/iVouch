@@ -130,7 +130,7 @@ const scanFundingDeal = async (
     }
     if (BigInt(pending.amount) !== 0n) return;
     const expectedCapacity = BigInt(ckbToShannons(deal.amountUsd.toString())) + BigInt(deal.escrowMinimumCapacityShannons);
-    if (BigInt(pending.capacity) < expectedCapacity) return;
+    if (BigInt(pending.capacity) + 200000n < expectedCapacity) return;
     await deals.confirmFunding(deal, { txHash: pending.txHash, outIndex: pending.outIndex, capacity: BigInt(pending.capacity) });
     await queues.redis.del(cacheKey, cursorKeyFor(cacheKey));
     return;
@@ -143,7 +143,7 @@ const scanFundingDeal = async (
   if (!page.cell) return;
   if (page.cell.amount !== 0n) return;
   const expectedCapacity = BigInt(ckbToShannons(deal.amountUsd.toString())) + BigInt(deal.escrowMinimumCapacityShannons);
-  if (page.cell.capacity < expectedCapacity) return;
+  if (page.cell.capacity + 200000n < expectedCapacity) return;
   await queues.redis.set(cacheKey, JSON.stringify({
     txHash: page.cell.txHash,
     outIndex: page.cell.outIndex,

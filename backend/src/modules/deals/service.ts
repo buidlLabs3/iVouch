@@ -560,6 +560,28 @@ export class DealService {
     };
   }
 
+  public async checkFunding(user: AuthenticatedUser, dealId: ObjectId): Promise<boolean> {
+    const deal = await this.database.collections.deals.findOne({ _id: dealId, buyerId: user.userId, state: "AWAITING_FUND" });
+    if (!deal) return false;
+    let tip: bigint;
+    try { tip = await this.escrowFunding.bestBlockNumber(); }
+    catch { return false; }
+    let page: Awaited<ReturnType<EscrowFundingPort["findFundingOutput"]>>;
+    try { page = await this.escrowFunding.findFundingOutput(deal.escrowLockArgs, undefined); }
+    catch { return false; }
+    if (!page.cell) return false;
+    if (page.cell.amount !== 0n) return false;
+    const expectedCapacity = BigInt(ckbToShannons(deal.amountUsd.toString())) + BigInt(deal.escrowMinimumCapacityShannons);
+    if (page.cell.capacity + 200000n < expectedCapacity) return false;
+    const confirmations = tip - page.cell.blockNumber + 1n;
+    if (confirmations < 6n) return false;
+    let live = false;
+    try { live = await this.escrowFunding.getFundingOutput(page.cell.txHash, page.cell.outIndex); }
+    catch { return false; }
+    if (!live) return false;
+    return this.confirmFunding(deal, { txHash: page.cell.txHash, outIndex: page.cell.outIndex, capacity: page.cell.capacity });
+  }
+
   public async confirmFunding(deal: DealDocument, cell: { txHash: string; outIndex: string; capacity: bigint }): Promise<boolean> {
     const updated = await this.database.transaction(async (session) => {
       const result = await this.database.collections.deals.updateOne(

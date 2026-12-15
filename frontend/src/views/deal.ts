@@ -88,9 +88,24 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   const counterparty = isBuyer ? deal.seller : deal.buyer;
   let tab: "order" | "chat" = "order";
   let draft = "";
-  let acknowledgedFunding = false;
-  let paymentSent = false;
-  let paymentTxHash: string | null = null;
+  const paymentStorageKey = "vouch:pay-state:" + id;
+  const readPaymentState = (): { sent: boolean; hash: string | null } => {
+    try {
+      const raw = sessionStorage.getItem(paymentStorageKey);
+      if (!raw) return { sent: false, hash: null };
+      const parsed = JSON.parse(raw) as { sent?: boolean; hash?: string | null };
+      return { sent: Boolean(parsed.sent), hash: parsed.hash ?? null };
+    } catch {
+      return { sent: false, hash: null };
+    }
+  };
+  const writePaymentState = (sent: boolean, hash: string | null): void => {
+    try { sessionStorage.setItem(paymentStorageKey, JSON.stringify({ sent, hash })); } catch { /* ignore */ }
+  };
+  const initialPayment = readPaymentState();
+  let acknowledgedFunding = initialPayment.sent;
+  let paymentSent = initialPayment.sent;
+  let paymentTxHash: string | null = initialPayment.hash;
   let closed = false;
 
   const paymentKey = (): string => {
@@ -105,6 +120,11 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   const refresh = async (): Promise<void> => {
     deal = await api.deal(id);
     setHeaderTitle(deal.listing.title);
+    if (deal.state === "FUNDED" || deal.state === "RELEASED" || deal.state === "REFUNDED") {
+      paymentSent = false;
+      paymentTxHash = null;
+      writePaymentState(false, null);
+    }
     paint();
   };
 
@@ -157,7 +177,10 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       return;
     }
     const priceShannons = BigInt(toBaseUnits(deal.amountUsd) ?? "0");
-    const required = priceShannons + BigInt(deal.escrowMinimumCapacityShannons);
+    const baseRequired = priceShannons + BigInt(deal.escrowMinimumCapacityShannons);
+    // Keep a small CKB buffer so the transaction fee is not taken out of the
+    // escrow cell (which would drop its capacity below what the chain scan expects).
+    const required = baseRequired + 100000n;
     let balance: bigint;
     try {
       const lock = (await ccc.Address.fromString(fromAddr, client)).script;
@@ -184,6 +207,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       paymentSent = true;
       paymentTxHash = txHash;
       acknowledgedFunding = true;
+      writePaymentState(true, txHash);
       toast("Payment sent. Waiting for CKB confirmation.", "success");
       await refresh();
     } catch (error) {
@@ -191,6 +215,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       if (/duplicate|PoolReject/i.test(msg)) {
         paymentSent = true;
         acknowledgedFunding = true;
+        writePaymentState(true, paymentTxHash);
         toast("Payment already submitted. Waiting for CKB confirmation.", "info");
         await refresh();
       } else {
@@ -229,6 +254,9 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   };
 
   const fundingCard = (): HTMLElement => {
+    const priceShannons = BigInt(toBaseUnits(deal.amountUsd) ?? "0");
+    const totalShannons = priceShannons + BigInt(deal.escrowMinimumCapacityShannons);
+    const totalCkb = (Number(totalShannons) / 100_000_000).toFixed(8).replace(/\.?0+$/, "");
     const baseUnits = toBaseUnits(deal.amountUsd) ?? "0";
     const amountHex = "0x" + BigInt(baseUnits).toString(16);
     const minimum = Math.round(Number(deal.escrowMinimumCapacityShannons) / 100_000_000);
@@ -249,9 +277,9 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     return el("section", { class: "card funding-card" }, [
       el("div", { class: "funding-head" }, [
         el("div", { class: "funding-main" }, [
-          el("span", { class: "funding-label", text: "Send exact CKB" }),
+          el("span", { class: "funding-label", text: "Send total CKB" }),
           el("div", { class: "funding-amount" }, [
-            document.createTextNode(money(deal.amountUsd)),
+            document.createTextNode(totalCkb),
             el("span", { class: "funding-unit", text: "CKB" })
           ]),
           el("p", {
@@ -278,7 +306,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       ]),
       el("div", { class: "warn-bar" }, [
         el("span", { class: "warn-icon", html: icons.warning }),
-        el("span", { text: "Send CKB only (" + minimum + " CKB min cell capacity)." })
+        el("span", { text: "Send at least " + totalCkb + " CKB (price + cell capacity)." })
       ]),
       details
     ]);
@@ -764,9 +792,30 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     if (closed || document.visibilityState !== "visible") return;
     void (async () => {
       try {
+        if (deal.state === "AWAITING_FUND") {
+          try {
+            const result = await api.checkFunding(id);
+            if (result.funded) {
+              const fresh = await api.deal(id);
+              deal = fresh;
+              paymentSent = false;
+              paymentTxHash = null;
+              writePaymentState(false, null);
+              paint();
+              return;
+            }
+          } catch {
+            // ignore; fall through to normal poll
+          }
+        }
         const fresh = await api.deal(id);
         if (fresh.updatedAt !== deal.updatedAt || fresh.state !== deal.state) {
           deal = fresh;
+          if (deal.state === "FUNDED" || deal.state === "RELEASED" || deal.state === "REFUNDED") {
+            paymentSent = false;
+            paymentTxHash = null;
+            writePaymentState(false, null);
+          }
           paint();
           return;
         }

@@ -72,6 +72,14 @@ export const registerDealRoutes = (app: FastifyInstance, service: DealService, r
     return service.startFunding(request.vouchUser!, dealId, key);
   });
 
+  app.post("/api/deals/:dealId/check-funding", { preHandler: requireUser }, async (request, reply) => {
+    const params = dealParamsSchema.parse(request.params);
+    const dealId = toObjectId(params.dealId);
+    if (!dealId) throw badRequest("invalid_id", "Deal id is invalid.");
+    const funded = await service.checkFunding(request.vouchUser!, dealId);
+    return reply.code(200).send({ funded });
+  });
+
   app.get("/api/deals/:dealId/messages", { preHandler: requireUser }, async (request) => {
     const params = dealParamsSchema.parse(request.params);
     const query = messageListQuerySchema.parse(request.query);
