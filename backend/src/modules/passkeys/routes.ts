@@ -7,6 +7,8 @@ import type { AppConfig } from "../../config.js";
 
 const registerVerifySchema = z.object({ response: z.unknown() }).strict();
 const authVerifySchema = z.object({ challengeToken: z.string().min(1), response: z.unknown() }).strict();
+const handoffCompleteSchema = z.object({ handoffId: z.string().min(8), challengeToken: z.string().min(1), response: z.unknown() }).strict();
+const handoffStatusSchema = z.object({ handoffId: z.string().min(8) }).strict();
 
 export const registerPasskeyRoutes = (
   app: FastifyInstance,
@@ -52,5 +54,15 @@ export const registerPasskeyRoutes = (
         hasPasskey: Boolean(result.user.passkeyCredentialId)
       }
     };
+  });
+
+  app.post("/api/passkeys/handoff/complete", async (request) => {
+    const body = handoffCompleteSchema.parse(request.body);
+    return service.handoffComplete(body.handoffId, body.challengeToken, body.response);
+  });
+
+  app.get("/api/passkeys/handoff/status", async (request) => {
+    const query = handoffStatusSchema.parse(request.query);
+    return service.handoffStatus(query.handoffId);
   });
 };

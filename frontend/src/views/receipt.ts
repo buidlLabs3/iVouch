@@ -23,7 +23,7 @@ export const renderReceipt = async (host: HTMLElement, dealId: string): Promise<
     host.replaceChildren(
       el("section", { class: "card" }, [
         el("div", { class: "deal-hero" }, [
-          el("div", { class: "amount" }, [document.createTextNode(money(String(payload["amountUsd"] ?? "0"))), el("small", { text: "RUSD" })]),
+          el("div", { class: "amount" }, [document.createTextNode(money(String(payload["amountUsd"] ?? "0"))), el("small", { text: "CKB" })]),
           el("p", { text: String(payload["listingTitle"] ?? "Vouch deal") })
         ]),
         el("div", { class: "divider" }),

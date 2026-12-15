@@ -2,6 +2,8 @@ import { Decimal128 } from "mongodb";
 
 export const decimalString = (value: Decimal128): string => value.toString();
 
+export const ckbToShannons = (amount: string): string => usdToRusd(amount, 8);
+
 export const usdToRusd = (amount: string, decimals: number): string => {
   const match = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(amount);
   if (!match) {

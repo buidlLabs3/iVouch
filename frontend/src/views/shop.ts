@@ -122,7 +122,7 @@ export const renderShop = async (host: HTMLElement): Promise<void> => {
         el("h3", { class: "listing-title", text: listing.title }),
         el("div", { class: "price" }, [
           document.createTextNode(money(listing.priceUsd)),
-          el("span", { class: "unit", text: "RUSD" })
+          el("span", { class: "unit", text: "CKB" })
         ])
       ]),
       el("p", { class: "listing-desc", text: listing.description }),

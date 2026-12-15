@@ -3,6 +3,8 @@ import { navigate } from "../router.js";
 import { session } from "../state.js";
 import { icons } from "../icons.js";
 import { copy } from "../dom.js";
+import { telegram, openLink } from "../telegram.js";
+import { saveWalletKey } from "../wallet-key.js";
 
 const LOGO = "/logo.png";
 
@@ -57,39 +59,58 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
   const { user, api } = session();
 
   const hasCkbWallet = Boolean(user.ckbAddress) || (user.wallets ?? []).some((w) => w.type === "ckb");
-  if (hasCkbWallet) {
+  const hasPasskey = Boolean(user.hasPasskey);
+  if (hasCkbWallet && hasPasskey) {
     try { localStorage.setItem("vouch_onboarded_" + user.id, "1"); } catch { /* ignore */ }
     onDone();
     return;
   }
 
-  // Step 0: creating wallet
-  const creating = el("div", { class: "onb-screen onb-creating" }, [
-    header(1),
-    el("div", { class: "onb-center" }, [
-      el("div", { class: "onb-spinner" }),
-      el("h1", { class: "onb-title", text: "Creating your wallet" }),
-      el("p", { class: "onb-sub", text: "Non-custodial CKB & RUSD wallet. Your private key stays yours." })
-    ])
-  ]);
-  showStep(host, creating);
+  const webAuthnSupported = (): boolean => {
+    try {
+      const w = window as any;
+      const n = navigator as any;
+      return Boolean(w.PublicKeyCredential && n.credentials?.create && window.isSecureContext);
+    } catch {
+      return false;
+    }
+  };
+
 
   let walletAddress = "";
   let walletPrivateKey = "";
-  try {
-    const created = await createWalletClient();
-    walletAddress = created.address;
-    walletPrivateKey = created.privateKey;
-  } catch {
+  if (hasCkbWallet) {
+    walletAddress = user.ckbAddress || (user.wallets ?? []).find((w) => w.type === "ckb")?.address || "";
+  } else {
+    // Step 0: creating wallet
+    const creating = el("div", { class: "onb-screen onb-creating" }, [
+      header(1),
+      el("div", { class: "onb-center" }, [
+        el("div", { class: "onb-spinner" }),
+        el("h1", { class: "onb-title", text: "Creating your wallet" }),
+        el("p", { class: "onb-sub", text: "Non-custodial CKB & RUSD wallet. Your private key stays yours." })
+      ])
+    ]);
+    showStep(host, creating);
+
     try {
-      const created = await api.createWallet();
+      const created = await createWalletClient();
       walletAddress = created.address;
       walletPrivateKey = created.privateKey;
     } catch {
-      // Leave empty; the screen will show a failure message.
+      try {
+        const created = await api.createWallet();
+        walletAddress = created.address;
+        walletPrivateKey = created.privateKey;
+      } catch {
+        // Leave empty; the screen will show a failure message.
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    if (walletPrivateKey) {
+      void saveWalletKey(user.id, walletPrivateKey);
     }
   }
-  await new Promise((resolve) => setTimeout(resolve, 600));
 
   const ADDR = walletAddress || "ckb1q... (wallet creation failed)";
   const SHORT_ADDR = shortAddress(ADDR);
@@ -135,7 +156,7 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
           ])
         ])
       ]),
-      el("button", { class: "onb-cta", text: "Save & continue →", attrs: { type: "button" }, on: { click: async () => {
+              el("button", { class: "onb-cta", text: "Save & continue →", attrs: { type: "button" }, on: { click: async () => {
         if (walletAddress) {
           try {
             await api.updateProfile({ ckbAddress: walletAddress, wallets: [{ type: "ckb", address: walletAddress, isDefault: true, label: "CKB" }] });
@@ -143,7 +164,14 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
             // Ignore; address can be saved later from profile.
           }
         }
-        showStep2();
+        if (walletPrivateKey) {
+          void saveWalletKey(user.id, walletPrivateKey);
+        }
+        if (hasPasskey) {
+          finish();
+        } else {
+          showStep2();
+        }
       } } }),
       el("p", { class: "onb-fine", text: "iVOUCH never has access to your private key" })
     ])
@@ -155,7 +183,7 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
       header(2),
       el("div", { class: "onb-body" }, [
         el("h1", { class: "onb-title", text: "Create a passkey" }),
-        el("p", { class: "onb-sub", text: "Sign RUSD escrow deals with Face ID, Touch ID, or your device PIN—no passwords required." }),
+        el("p", { class: "onb-sub", text: "Sign CKB escrow deals with Face ID, Touch ID, or your device PIN—no passwords required." }),
         el("div", { class: "onb-card onb-card-center" }, [
           el("div", { class: "onb-passkey-icon", html: "👤🔑" }),
           el("div", { class: "onb-feature" }, [
@@ -190,39 +218,72 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
   };
 
   const handlePasskey = async (): Promise<void> => {
+    let created = false;
+    let errorMessage = "";
     try {
-      if (window.PublicKeyCredential && navigator.credentials?.create) {
-        const opts = await api.passkeyRegisterOptions();
-        const publicKey: any = { ...opts };
-        publicKey.challenge = b64urlToBuffer(opts.challenge);
-        publicKey.user = { ...opts.user, id: b64urlToBuffer(opts.user.id) };
-        if (Array.isArray(opts.excludeCredentials)) {
-          publicKey.excludeCredentials = opts.excludeCredentials.map((c: any) => ({ ...c, id: b64urlToBuffer(c.id) }));
+      if (!window.PublicKeyCredential || !navigator.credentials?.create || !window.isSecureContext) {
+        // This webview cannot run WebAuthn; continue passkey creation in the system browser.
+        const token = api.getAccessToken();
+        const url = window.location.origin + "/?register=1" + (token ? "&token=" + encodeURIComponent(token) : "");
+        try { openLink(url); } catch { /* ignore */ }
+        const started = Date.now();
+        while (Date.now() - started < 300000) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          try {
+            const u = await api.me();
+            if (u?.hasPasskey) { created = true; break; }
+          } catch { /* ignore */ }
         }
-        const cred = (await navigator.credentials.create({ publicKey })) as any;
-        if (cred) {
-          const response = cred.response as any;
-          const json = {
-            id: cred.id,
-            rawId: bufferToB64url(cred.rawId),
-            type: cred.type,
-            response: {
-              clientDataJSON: bufferToB64url(response.clientDataJSON),
-              attestationObject: bufferToB64url(response.attestationObject)
-            },
-            clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
-          };
-          await api.passkeyRegisterVerify(json);
-        }
+        if (!created) throw new Error("Passkey creation was not completed in the browser.");
+      } else {
+      const opts = await api.passkeyRegisterOptions();
+      const publicKey: any = { ...opts };
+      publicKey.challenge = b64urlToBuffer(opts.challenge);
+      publicKey.user = { ...opts.user, id: b64urlToBuffer(opts.user.id) };
+      if (Array.isArray(opts.excludeCredentials)) {
+        publicKey.excludeCredentials = opts.excludeCredentials.map((c: any) => ({ ...c, id: b64urlToBuffer(c.id) }));
       }
-    } catch {
-      // Proceed even if passkey creation fails or is unavailable.
+      const cred = (await navigator.credentials.create({ publicKey })) as any;
+      if (!cred) throw new Error("Passkey creation was cancelled.");
+      const response = cred.response as any;
+      const json = {
+        id: cred.id,
+        rawId: bufferToB64url(cred.rawId),
+        type: cred.type,
+        response: {
+          clientDataJSON: bufferToB64url(response.clientDataJSON),
+          attestationObject: bufferToB64url(response.attestationObject)
+        },
+        clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
+      };
+      const verify = await api.passkeyRegisterVerify(json);
+      if (verify?.verified) {
+        created = true;
+        try { user.hasPasskey = true; } catch { /* ignore */ }
+      } else {
+        throw new Error("Passkey could not be verified.");
+      }
+      }
+    } catch (e) {
+      errorMessage = e instanceof Error ? e.message : "Passkey creation failed.";
+      created = false;
     }
-    showStep3();
+    if (!created) {
+      // Passkey is mandatory: never finish onboarding without one.
+      const retry = confirm("Passkey creation failed: " + errorMessage + "\n\nA passkey is required to use Vouch. Retry passkey creation?");
+      if (retry) {
+        await handlePasskey();
+        return;
+      }
+      // Stay on the passkey step; do not proceed.
+      return;
+    }
+    try { user.hasPasskey = true; } catch { /* ignore */ }
+    showStep3(true);
   };
 
   // Step 3: Wallet ready
-  const showStep3 = (): void => {
+  const showStep3 = (passkeyCreated: boolean = false): void => {
     const step3 = el("div", { class: "onb-screen" }, [
       header(3),
       el("div", { class: "onb-body onb-body-center" }, [
@@ -240,7 +301,7 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
           ]),
           el("div", { class: "onb-detail-row" }, [
             el("span", { class: "onb-detail-label", text: "Passkey" }),
-            el("span", { class: "onb-detail-value onb-green", text: "Active" })
+            el("span", { class: "onb-detail-value " + (passkeyCreated ? "onb-green" : ""), text: passkeyCreated ? "Active" : "Not created" })
           ])
         ]),
         el("button", { class: "onb-cta", text: "Go to Wallets →", attrs: { type: "button" }, on: { click: finish } })
@@ -259,5 +320,9 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
     onDone();
   };
 
-  showStep(host, step1);
+  if (!hasCkbWallet) showStep(host, step1);
+  else {
+    // Skip wallet screen for users who already have a wallet; go straight to passkey.
+    setTimeout(() => showStep2(), 0);
+  }
 };

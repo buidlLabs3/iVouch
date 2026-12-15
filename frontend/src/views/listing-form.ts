@@ -43,7 +43,7 @@ export const renderListingForm = async (host: HTMLElement, id: string | null): P
   description.value = existing?.description ?? "";
   const price = el("input", {
     class: "price-input",
-    attrs: { inputmode: "decimal", placeholder: "0.00", autocomplete: "off", "aria-label": "Price in RUSD" }
+    attrs: { inputmode: "decimal", placeholder: "0.00", autocomplete: "off", "aria-label": "Price in CKB" }
   });
   price.value = existing?.priceUsd ?? "";
 
@@ -55,7 +55,7 @@ export const renderListingForm = async (host: HTMLElement, id: string | null): P
     const units = toBaseUnits(price.value);
     exact.textContent = units
       ? "Exact: " + units + " base units (8 decimals)"
-      : "Exact: enter a RUSD price to see base units";
+               : "Exact: enter a CKB price to see base units";
   };
   updateExact();
 
@@ -118,11 +118,11 @@ export const renderListingForm = async (host: HTMLElement, id: string | null): P
   host.replaceChildren(
     el("div", { class: "form-stack" }, [
       el("label", { class: "field" }, [
-        el("span", { class: "field-label", text: "Price (RUSD)" }),
+        el("span", { class: "field-label", text: "Price (CKB)" }),
         el("div", { class: "price-wrap" }, [
           el("span", { class: "price-prefix", text: "$" }),
           price,
-          el("span", { class: "price-suffix", text: "RUSD" })
+          el("span", { class: "price-suffix", text: "CKB" })
         ]),
         exact
       ]),

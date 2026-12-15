@@ -134,32 +134,27 @@ export class AuthService {
       if (!user.vouchName) {
         const candidate = sanitizeVouchName(identity.username);
         if (candidate) {
-          try {
+          // Pre-check availability so a duplicate key never aborts the transaction.
+          let chosen: string | null = candidate;
+          const taken = await this.collections.users.findOne({ vouchName: candidate, _id: { $ne: user._id } }, { session });
+          if (taken) {
+            const suffix = "_" + identity.telegramId.slice(-4);
+            const fallback = (candidate.slice(0, Math.max(3, 24 - suffix.length)) + suffix).toLowerCase();
+            if (/^[a-z0-9_]{3,24}$/.test(fallback)) {
+              const takenFallback = await this.collections.users.findOne({ vouchName: fallback, _id: { $ne: user._id } }, { session });
+              if (!takenFallback) chosen = fallback;
+              else chosen = null;
+            } else {
+              chosen = null;
+            }
+          }
+          if (chosen) {
             await this.collections.users.updateOne(
               { _id: user._id },
-              { $set: { vouchName: candidate, updatedAt: now } },
+              { $set: { vouchName: chosen, updatedAt: now } },
               { session }
             );
-            user.vouchName = candidate;
-          } catch (error) {
-            if (isDuplicateKey(error)) {
-              const suffix = "_" + identity.telegramId.slice(-4);
-              const fallback = (candidate.slice(0, Math.max(3, 24 - suffix.length)) + suffix).toLowerCase();
-              if (/^[a-z0-9_]{3,24}$/.test(fallback)) {
-                try {
-                  await this.collections.users.updateOne(
-                    { _id: user._id },
-                    { $set: { vouchName: fallback, updatedAt: now } },
-                    { session }
-                  );
-                  user.vouchName = fallback;
-                } catch {
-                  // Leave vouchName unset if the name is taken.
-                }
-              }
-            } else {
-              throw error;
-            }
+            user.vouchName = chosen;
           }
         }
       }

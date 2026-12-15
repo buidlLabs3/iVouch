@@ -31,7 +31,7 @@ export class ListingService {
       title: input.title,
       description: input.description,
       priceUsd: Decimal128.fromString(input.priceUsd),
-      currency: "RUSD",
+      currency: "CKB",
       status: "ACTIVE",
       createdAt: now,
       updatedAt: now

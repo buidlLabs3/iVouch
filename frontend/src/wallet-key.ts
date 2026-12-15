@@ -1,0 +1,164 @@
+import { telegram } from "./telegram.js";
+
+const keysFor = (userId: string): string[] => ["vouch_pk_" + userId, "vouch_pk"];
+
+const idbOpen = (): Promise<IDBDatabase | null> => {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === "undefined") { resolve(null); return; }
+      const req = indexedDB.open("vouch", 1);
+      req.onupgradeneeded = (): void => {
+        try { req.result.createObjectStore("kv"); } catch { /* ignore */ }
+      };
+      req.onsuccess = (): void => resolve(req.result);
+      req.onerror = (): void => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+};
+
+const cloudGet = (key: string): Promise<string | null> => {
+  return new Promise((resolve) => {
+    const cs = telegram?.CloudStorage;
+    if (!cs) { resolve(null); return; }
+    try {
+      cs.getItem(key, (err, value) => {
+        if (err || !value) resolve(null);
+        else resolve(value);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+};
+
+const cloudSet = (key: string, value: string): Promise<void> => {
+  return new Promise((resolve) => {
+    const cs = telegram?.CloudStorage;
+    if (!cs) { resolve(); return; }
+    try {
+      cs.setItem(key, value, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+};
+
+const isValid = (v: string | null): v is string => !!v && /^0x[0-9a-fA-F]{64}$/.test(v);
+
+export const saveWalletKey = async (userId: string, pk: string): Promise<void> => {
+  for (const key of keysFor(userId)) {
+    try { localStorage.setItem(key, pk); } catch { /* ignore */ }
+    try { sessionStorage.setItem(key, pk); } catch { /* ignore */ }
+    void cloudSet(key, pk);
+  }
+  try {
+    const db = await idbOpen();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction("kv", "readwrite");
+          for (const key of keysFor(userId)) tx.objectStore("kv").put(pk, key);
+          tx.oncomplete = (): void => resolve();
+          tx.onerror = (): void => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+  } catch { /* ignore */ }
+};
+
+export const loadWalletKey = async (userId: string): Promise<string | null> => {
+  // localStorage
+  for (const key of keysFor(userId)) {
+    let v: string | null = null;
+    try { v = localStorage.getItem(key); } catch { /* ignore */ }
+    if (isValid(v)) {
+      for (const k of keysFor(userId)) { try { localStorage.setItem(k, v!); } catch { /* ignore */ } }
+      return v;
+    }
+  }
+  // sessionStorage
+  for (const key of keysFor(userId)) {
+    let v: string | null = null;
+    try { v = sessionStorage.getItem(key); } catch { /* ignore */ }
+    if (isValid(v)) {
+      for (const k of keysFor(userId)) { try { localStorage.setItem(k, v!); sessionStorage.setItem(k, v!); } catch { /* ignore */ } }
+      return v;
+    }
+  }
+  // CloudStorage
+  for (const key of keysFor(userId)) {
+    const v = await cloudGet(key);
+    if (isValid(v)) {
+      for (const k of keysFor(userId)) {
+        try { localStorage.setItem(k, v!); } catch { /* ignore */ }
+        try { sessionStorage.setItem(k, v!); } catch { /* ignore */ }
+        void cloudSet(k, v!);
+      }
+      return v;
+    }
+  }
+  // IndexedDB
+  try {
+    const db = await idbOpen();
+    if (db) {
+      for (const key of keysFor(userId)) {
+        const v = await new Promise<string | null>((resolve) => {
+          try {
+            const tx = db.transaction("kv", "readonly");
+            const r = tx.objectStore("kv").get(key);
+            r.onsuccess = (): void => resolve((r.result as string) ?? null);
+            r.onerror = (): void => resolve(null);
+          } catch { resolve(null); }
+        });
+        if (isValid(v)) {
+          for (const k of keysFor(userId)) { try { localStorage.setItem(k, v!); } catch { /* ignore */ } }
+          return v;
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  // Fallback: scan localStorage for any vouch_pk* key
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("vouch_pk")) {
+        const v = localStorage.getItem(k);
+        if (isValid(v)) {
+          for (const key of keysFor(userId)) { try { localStorage.setItem(key, v!); } catch { /* ignore */ } }
+          void cloudSet("vouch_pk", v!);
+          return v;
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  return null;
+};
+
+export const loadWalletKeySync = (userId: string): string | null => {
+  for (const key of keysFor(userId)) {
+    try {
+      const v = localStorage.getItem(key);
+      if (isValid(v)) return v;
+    } catch { /* ignore */ }
+  }
+  for (const key of keysFor(userId)) {
+    try {
+      const v = sessionStorage.getItem(key);
+      if (isValid(v)) return v;
+    } catch { /* ignore */ }
+  }
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("vouch_pk")) {
+        const v = localStorage.getItem(k);
+        if (isValid(v)) return v;
+      }
+    }
+  } catch { /* ignore */ }
+  return null;
+};

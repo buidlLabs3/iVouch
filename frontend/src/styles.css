@@ -805,7 +805,7 @@ input::placeholder, textarea::placeholder { color: var(--muted-2); }
 .check-ok { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .check-missing { background: color-mix(in srgb, var(--amber-bar) 16%, transparent); color: var(--warning-text); }
 .check-row .grow { display: flex; flex-direction: column; }
-.check-row small { color: var(--muted); }
+.check-row small { color: var(--muted); word-break: break-all; overflow-wrap: anywhere; }
 
 .nav {
   position: fixed;
@@ -1089,7 +1089,7 @@ input::placeholder, textarea::placeholder { color: var(--muted-2); }
   display: block;
 }
 
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; word-break: break-all; overflow-wrap: anywhere; }
 .muted { color: var(--muted); font-size: 14px; }
 .small { font-size: 13px; }
 .numeric { font-variant-numeric: tabular-nums; }

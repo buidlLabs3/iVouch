@@ -51,7 +51,7 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
   const blocked = readiness.filter((item) => !item.ok);
 
   const price = el("div", { class: "deal-hero" }, [
-    el("div", { class: "amount" }, [document.createTextNode(money(listing.priceUsd)), el("small", { text: "RUSD" })]),
+    el("div", { class: "amount" }, [document.createTextNode(money(listing.priceUsd)), el("small", { text: "CKB" })]),
     el("p", { text: "Listed by " + (listing.seller.vouchName ?? listing.seller.firstName) })
   ]);
 
@@ -59,7 +59,7 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
     el("h2", { text: listing.title }),
     el("p", { class: "muted", text: listing.description }),
     el("div", { class: "divider" }),
-    el("div", { class: "kv" }, [el("span", { class: "k", text: "Price" }), el("span", { class: "v", text: money(listing.priceUsd) + " RUSD" })]),
+    el("div", { class: "kv" }, [el("span", { class: "k", text: "Price" }), el("span", { class: "v", text: money(listing.priceUsd) + " CKB" })]),
     el("div", { class: "kv" }, [el("span", { class: "k", text: "Network" }), el("span", { class: "v", text: "CKB testnet" })]),
     el("div", { class: "kv" }, [el("span", { class: "k", text: "Protection" }), el("span", { class: "v", text: "2-signature escrow + timeout refund" })]),
     hashRow("Share target", listing.shareUrl)
@@ -117,7 +117,7 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
       haptic.tap();
       const confirmed = await confirmSheet({
         title: "Start this deal?",
-        message: "Vouch creates a private deal room and a dedicated CKB escrow address for " + money(listing.priceUsd) + " RUSD. Nothing is charged until you send the exact RUSD amount.",
+        message: "Vouch creates a private deal room and a dedicated CKB escrow address for " + money(listing.priceUsd) + " CKB. Nothing is charged until you send the exact CKB amount.",
         confirmLabel: "Create deal"
       });
       if (!confirmed) return;
@@ -139,7 +139,7 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
   host.append(
     el("section", { class: "card" }, [
       el("h2", { text: "How escrow protects you" }),
-      el("p", { class: "muted small", text: "1. Your RUSD is locked in a CKB escrow cell owned by you, the seller, and the platform." }),
+      el("p", { class: "muted small", text: "1. Your CKB is locked in a CKB escrow cell owned by you, the seller, and the platform." }),
       el("p", { class: "muted small", text: "2. The seller delivers, then you release the escrow." }),
       el("p", { class: "muted small", text: "3. You sign the release. If you never do, the contract lets you refund after the timeout." }),
       buy

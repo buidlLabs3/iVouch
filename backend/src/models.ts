@@ -38,7 +38,7 @@ export interface ListingDocument {
   title: string;
   description: string;
   priceUsd: Decimal128;
-  currency: "RUSD";
+  currency: "CKB";
   status: ListingStatus;
   createdAt: Date;
   updatedAt: Date;

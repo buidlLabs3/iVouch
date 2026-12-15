@@ -174,7 +174,13 @@ export const buildServer = async (): Promise<{
     if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
       try {
         const tokenUser = await tokens.verifyAccess(authorization.slice(7));
-        if (telegramId === tokenUser.telegramId) request.vouchUser = tokenUser;
+        // In a Telegram Mini App the token is bound to the initData. In a plain
+        // browser (e.g. the passkey handoff ceremony) there is no initData, so
+        // accept a valid access token on its own to keep passkey registration
+        // and authentication working for every device.
+        if (telegramId === null || telegramId === tokenUser.telegramId) {
+          request.vouchUser = tokenUser;
+        }
       } catch {
         request.vouchUser = null;
       }
@@ -233,6 +239,17 @@ export const buildServer = async (): Promise<{
   app.post("/api/wallets/create", { preHandler: requireUser }, async () => {
     const wallet = await ckb.createWallet();
     return wallet;
+  });
+  app.get("/api/balance", { preHandler: requireUser }, async (request) => {
+    const user = await auth.getUser(request.vouchUser!.userId);
+    const primary = (user.wallets ?? []).find((wallet) => wallet.type === "ckb" && wallet.isDefault)
+      ?? (user.wallets ?? []).find((wallet) => wallet.type === "ckb");
+    const address = primary?.address ?? user.ckbAddress ?? null;
+    if (!address) {
+      return { address: null, ckbShannons: "0", rusdAmount: "0" };
+    }
+    const balance = await ckb.getBalance(address);
+    return { address, ckbShannons: balance.ckbShannons, rusdAmount: balance.rusdAmount };
   });
   registerListingRoutes(app, listings);
   registerDealRoutes(app, deals, receipts);

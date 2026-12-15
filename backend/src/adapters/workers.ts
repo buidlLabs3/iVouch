@@ -6,7 +6,7 @@ import type { Database } from "../database.js";
 import type { AppConfig } from "../config.js";
 import type { DealDocument } from "../models.js";
 import type { EscrowFundingPort, EscrowTransactionPort, NotificationPort, PayoutPort } from "../ports.js";
-import { usdToRusd } from "../format.js";
+import { ckbToShannons } from "../format.js";
 import { isRefundEligible, nextPayoutAttempt } from "../policies.js";
 import { addAuditLog } from "../modules/auth/service.js";
 import type { DealService } from "../modules/deals/service.js";
@@ -128,8 +128,9 @@ const scanFundingDeal = async (
       await queues.redis.del(cacheKey, cursorKeyFor(cacheKey));
       return;
     }
-    const expected = BigInt(usdToRusd(deal.amountUsd.toString(), config.rusdDecimals));
-    if (BigInt(pending.amount) !== expected) return;
+    if (BigInt(pending.amount) !== 0n) return;
+    const expectedCapacity = BigInt(ckbToShannons(deal.amountUsd.toString())) + BigInt(deal.escrowMinimumCapacityShannons);
+    if (BigInt(pending.capacity) < expectedCapacity) return;
     await deals.confirmFunding(deal, { txHash: pending.txHash, outIndex: pending.outIndex, capacity: BigInt(pending.capacity) });
     await queues.redis.del(cacheKey, cursorKeyFor(cacheKey));
     return;
@@ -140,8 +141,9 @@ const scanFundingDeal = async (
   const page = await funding.findFundingOutput(deal.escrowLockArgs, cursor);
   if (page.cursor !== cursor) await queues.redis.set(cursorKey, page.cursor);
   if (!page.cell) return;
-  const expected = BigInt(usdToRusd(deal.amountUsd.toString(), config.rusdDecimals));
-  if (page.cell.amount !== expected) return;
+  if (page.cell.amount !== 0n) return;
+  const expectedCapacity = BigInt(ckbToShannons(deal.amountUsd.toString())) + BigInt(deal.escrowMinimumCapacityShannons);
+  if (page.cell.capacity < expectedCapacity) return;
   await queues.redis.set(cacheKey, JSON.stringify({
     txHash: page.cell.txHash,
     outIndex: page.cell.outIndex,
@@ -193,9 +195,9 @@ const processPayout = async (
 ): Promise<void> => {
   const dealId = new ObjectId(dealIdText);
   const deal = await database.collections.deals.findOne({ _id: dealId, state: "RELEASED" });
-  // A seller-signed release already paid the seller on CKB; only a platform
-  // release needs the off-chain Fiber payout.
-  if (!deal || !deal.payoutInvoice || deal.releaseDestination === "SELLER") return;
+  // Every release now routes through Fiber, so every released deal needs the
+  // off-chain Fiber payout to the seller.
+  if (!deal || !deal.payoutInvoice) return;
   let paymentHash = deal.payoutPaymentHash;
   if (!paymentHash) {
     const lockKey = "vouch:payout-lock:" + dealIdText;

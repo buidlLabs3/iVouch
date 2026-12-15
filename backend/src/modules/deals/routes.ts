@@ -180,7 +180,7 @@ const serializeDeal = (deal: DealDocument): Record<string, unknown> => ({
   id: deal._id.toHexString(), listingId: deal.listingId.toHexString(), buyerId: deal.buyerId.toHexString(),
   sellerId: deal.sellerId.toHexString(), state: deal.state, escrowAddress: deal.escrowAddress,
   escrowMinimumCapacityShannons: deal.escrowMinimumCapacityShannons, escrowTimeoutBlock: deal.escrowTimeoutBlock,
-  amountUsd: deal.amountUsd.toString(), currency: "RUSD", timeoutAt: deal.timeoutAt,
+  amountUsd: deal.amountUsd.toString(), currency: "CKB", timeoutAt: deal.timeoutAt,
   fundedAt: deal.fundedAt, releasedAt: deal.releasedAt, refundedAt: deal.refundedAt,
   fundingTxHash: deal.fundingTxHash, fundingOutputIndex: deal.fundingOutputIndex, releaseTxHash: deal.releaseTxHash,
   releaseDestination: deal.releaseDestination, refundTxHash: deal.refundTxHash, payoutPaymentHash: deal.payoutPaymentHash,

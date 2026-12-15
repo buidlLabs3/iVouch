@@ -23,6 +23,11 @@ export interface TelegramWebApp {
   ready(): void;
   expand(): void;
   openLink(url: string): void;
+  CloudStorage?: {
+    setItem(key: string, value: string, callback?: (error: string | null, stored?: boolean) => void): void;
+    getItem(key: string, callback: (error: string | null, value?: string) => void): void;
+    removeItem(key: string, callback?: (error: string | null, removed?: boolean) => void): void;
+  };
   setHeaderColor?(color: string): void;
   setBackgroundColor?(color: string): void;
   disableVerticalSwipes?(): void;

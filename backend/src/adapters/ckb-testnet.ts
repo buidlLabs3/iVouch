@@ -115,8 +115,7 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
       args: lockArgs
     });
     const address = ccc.Address.fromScript(script, this.cccClient).toString();
-    const rusdType = this.rusdTypeScript();
-    const minCapacity = BigInt(ccc.CellOutput.from({ lock: script, type: rusdType }).occupiedSize + 16) * 100_000_000n + ESCROW_FEE_SHANNONS;
+    const minCapacity = BigInt(ccc.CellOutput.from({ lock: script }).occupiedSize) * 100_000_000n + ESCROW_FEE_SHANNONS;
     return {
       address,
       lockHash: script.hash(),
@@ -186,6 +185,31 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     }
   }
 
+  public async getBalance(address: string): Promise<{ ckbShannons: string; rusdAmount: string }> {
+    let parsed: ccc.Address;
+    try {
+      parsed = await ccc.Address.fromString(address, this.cccClient);
+    } catch {
+      throw new Error("CKB address is invalid for testnet.");
+    }
+    const lock = parsed.script;
+    const ckb = await this.cccClient.getBalanceSingle(lock);
+    const rusdType = this.rusdTypeScript();
+    let rusd = 0n;
+    try {
+      for await (const cell of this.cccClient.findCellsByLock(lock, rusdType, true)) {
+        try {
+          rusd += readLittleEndianUint(cell.outputData);
+        } catch {
+          // Skip cells whose data is not a valid RUSD amount.
+        }
+      }
+    } catch {
+      // Indexer failures leave the RUSD balance at zero rather than failing the whole request.
+    }
+    return { ckbShannons: ckb.toString(), rusdAmount: rusd.toString() };
+  }
+
   public async bestBlockNumber(): Promise<bigint> {
     const result = tipHeaderSchema.parse(await this.call("get_tip_header", []));
     return BigInt(result.number);
@@ -218,19 +242,13 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     if (cursor) params.push(cursor);
     const cells = getCellsSchema.parse(await this.call("get_cells", params));
     for (const indexed of cells.objects) {
-      const tokenType = indexed.cell_output.type;
-      if (!tokenType || tokenType.code_hash.toLowerCase() !== this.config.rusdTypeScript.code_hash.toLowerCase() ||
-          tokenType.hash_type !== this.config.rusdTypeScript.hash_type ||
-          tokenType.args.toLowerCase() !== this.config.rusdTypeScript.args.toLowerCase()) {
-        continue;
-      }
       return {
         cursor: cells.last_cursor,
         cell: {
           txHash: indexed.out_point.tx_hash,
           outIndex: indexed.out_point.index,
           blockNumber: BigInt(indexed.block_number),
-          amount: readLittleEndianUint(indexed.output_data),
+          amount: 0n,
           capacity: BigInt(indexed.cell_output.capacity)
         }
       };
@@ -297,7 +315,7 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     }
   ): Promise<string> {
     if (!this.config.escrowCellDepTxHash || !this.config.escrowScriptCodeHash ||
-        !this.config.rusdCellDepTxHash || !deal.fundingTxHash || !deal.fundingOutputIndex || !deal.fundingCapacity) {
+        !deal.fundingTxHash || !deal.fundingOutputIndex || !deal.fundingCapacity) {
       throw unavailable("Escrow transaction dependencies or the confirmed funding output are not configured.");
     }
     if (!await this.getFundingOutput(deal.fundingTxHash, deal.fundingOutputIndex)) {
@@ -309,8 +327,7 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
       hashType: "type",
       args: plan.destinationArgs
     });
-    const rusdType = this.rusdTypeScript();
-    const minimumCapacity = BigInt(ccc.CellOutput.from({ lock: recipientLock, type: rusdType }).occupiedSize + plan.outputData.length / 2);
+    const minimumCapacity = BigInt(ccc.CellOutput.from({ lock: recipientLock }).occupiedSize);
     const outputCapacity = capacity - ESCROW_FEE_SHANNONS;
     if (outputCapacity < minimumCapacity) {
       throw conflict("escrow_capacity_too_low", "The escrow cell needs additional CKB capacity to pay its release transaction fee.");
@@ -321,15 +338,11 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
         {
           outPoint: { txHash: this.config.escrowCellDepTxHash, index: this.config.escrowCellDepIndex },
           depType: "code"
-        },
-        {
-          outPoint: { txHash: this.config.rusdCellDepTxHash, index: this.config.rusdCellDepIndex },
-          depType: "code"
         }
       ],
       inputs: [{ previousOutput: { txHash: deal.fundingTxHash, index: deal.fundingOutputIndex }, since: plan.since }],
-      outputs: [{ capacity: outputCapacity, lock: recipientLock, type: rusdType }],
-      outputsData: [plan.outputData],
+      outputs: [{ capacity: outputCapacity, lock: recipientLock }],
+      outputsData: ["0x"],
       witnesses: [ccc.WitnessArgs.from({ lock: plan.witnessLock }).toHex()]
     };
     // Building the transaction validates the molecule shapes before broadcasting.

@@ -2,7 +2,7 @@ import { Decimal128, ObjectId, type ClientSession } from "mongodb";
 import type { AppConfig } from "../../config.js";
 import type { Database } from "../../database.js";
 import { conflict, forbidden, notFound } from "../../errors.js";
-import { decimalString, rusdAmountDataHex, usdToRusd } from "../../format.js";
+import { decimalString, ckbToShannons, rusdAmountDataHex, usdToRusd } from "../../format.js";
 import type { DealDocument, DisputeDocument, IdempotencyDocument, ListingDocument, MessageDocument, UserDocument } from "../../models.js";
 import type { AuthenticatedUser, EscrowFundingPort, EscrowTransactionPort, JobPort, NotificationPort, PayoutPort, ReleaseMode } from "../../ports.js";
 import { addAuditLog } from "../auth/service.js";
@@ -141,7 +141,7 @@ export class DealService {
       _id: new ObjectId(),
       dealId,
       senderId: null,
-      body: "Order created for " + listing.title + ". Awaiting buyer payment of $" + decimalString(amountUsd) + " RUSD.",
+              body: "Order created for " + listing.title + ". Awaiting buyer payment of " + decimalString(amountUsd) + " CKB.",
       kind: "ORDER",
       createdAt: now
     };
@@ -151,7 +151,7 @@ export class DealService {
         await this.database.collections.deals.insertOne(deal, { session });
         await this.database.collections.messages.insertOne(message, { session });
         await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "DEAL_CREATED", {
-          listingId: listing._id.toHexString(), amountUsd: decimalString(amountUsd), currency: "RUSD"
+          listingId: listing._id.toHexString(), amountUsd: decimalString(amountUsd), currency: "CKB"
         });
         await this.database.collections.idempotency.insertOne({
           _id: new ObjectId(), actorId: user.userId, operation: "deal:create", key,
@@ -186,24 +186,25 @@ export class DealService {
       if (!updated) {
         return await this.throwDealStateError(dealId, user.userId, "DRAFT", session);
       }
-      const amount = usdToRusd(updated.amountUsd.toString(), this.config.rusdDecimals);
+      const amount = "0";
+      const priceShannons = ckbToShannons(updated.amountUsd.toString());
       const response: Record<string, unknown> = {
         dealId: updated._id.toHexString(),
         state: updated.state,
         fundingAddress: updated.escrowAddress,
         amount: amount,
-        amountHex: "0x" + BigInt(amount).toString(16),
-        currency: "RUSD",
+        amountHex: "0x" + "0".repeat(32),
+        currency: "CKB",
         rusdTypeScript: this.config.rusdTypeScript,
-        minimumCkbCapacityShannons: updated.escrowMinimumCapacityShannons,
-        minimumCkbCapacity: (Number(updated.escrowMinimumCapacityShannons) / 100_000_000).toFixed(8),
+        minimumCkbCapacityShannons: (BigInt(priceShannons) + BigInt(updated.escrowMinimumCapacityShannons)).toString(),
+        minimumCkbCapacity: ((Number(priceShannons) + Number(updated.escrowMinimumCapacityShannons)) / 100_000_000).toFixed(8),
         timeoutAt: updated.timeoutAt
       };
       await this.database.collections.messages.insertOne({
         _id: new ObjectId(), dealId, senderId: null,
-        body: "Payment requested. Send the exact RUSD amount to the deal escrow address.", kind: "SYSTEM", createdAt: new Date()
+        body: "Payment requested. Send the exact CKB amount to the deal escrow address.", kind: "SYSTEM", createdAt: new Date()
       }, { session });
-      await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "FUNDING_REQUESTED", { amount, currency: "RUSD" });
+      await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "FUNDING_REQUESTED", { amount: priceShannons, currency: "CKB" });
       await this.database.collections.idempotency.insertOne({
         _id: new ObjectId(), actorId: user.userId, operation: "deal:payment", key, response, createdAt: new Date()
       }, { session });
@@ -237,7 +238,7 @@ export class DealService {
     if (!seller?.fiberPubkey) {
       throw conflict("fiber_pubkey_required", "Add a Fiber public key before submitting a payout invoice.");
     }
-    const amount = usdToRusd(deal.amountUsd.toString(), this.config.rusdDecimals);
+    const amount = ckbToShannons(deal.amountUsd.toString());
     await this.payout.verifySellerInvoice(invoice, seller.fiberPubkey, amount);
     await this.database.transaction(async (session) => {
       const updated = await this.database.collections.deals.updateOne(
@@ -263,6 +264,11 @@ export class DealService {
       }
       throw conflict("release_in_progress", "A release with this Idempotency-Key is already being submitted.");
     }
+    const buyerUser = await this.database.collections.users.findOne({ _id: user.userId });
+    if (!buyerUser?.passkeyCredentialId) {
+      await this.dropClaim(claim.id);
+      throw forbidden("A passkey is required to release funds.");
+    }
     const deal = await this.database.collections.deals.findOne({ _id: dealId, buyerId: user.userId, state: { $in: ["FUNDED", "DISPUTED"] } });
     if (!deal) {
       await this.dropClaim(claim.id);
@@ -272,9 +278,13 @@ export class DealService {
       await this.dropClaim(claim.id);
       throw conflict("cosignature_required", "Release requires the buyer and seller signatures, or a buyer and platform-verified release signature.");
     }
-    if (coSigner === "platform" && !deal.payoutInvoice) {
+    if (coSigner !== "platform") {
       await this.dropClaim(claim.id);
-      throw conflict("seller_invoice_required", "A platform release settles over Fiber, so the seller must submit a verified RUSD invoice first.");
+      throw conflict("platform_release_required", "Vouch now releases every deal through the Fiber network, so only a buyer plus platform release is allowed.");
+    }
+    if (!deal.payoutInvoice) {
+      await this.dropClaim(claim.id);
+      throw conflict("seller_invoice_required", "A platform release settles over Fiber, so the seller must submit a verified CKB Fiber invoice first.");
     }
     let txHash: string;
     try {
@@ -290,7 +300,7 @@ export class DealService {
         {
           $set: {
             releaseTxHash: txHash,
-            releaseDestination: coSigner === "seller" ? "SELLER" : "PLATFORM",
+            releaseDestination: "PLATFORM",
             updatedAt: new Date()
           }
         },
@@ -316,7 +326,7 @@ export class DealService {
       mode,
       dealId: deal._id.toHexString(),
       lockArgs: deal.escrowLockArgs,
-      amountDataHex: rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals),
+      amountDataHex: rusdAmountDataHex("0", this.config.rusdDecimals),
       typeHash: scriptHash(this.config.rusdTypeScript)
     });
   }
@@ -566,10 +576,10 @@ export class DealService {
       const now = new Date();
       await this.database.collections.messages.insertOne({
         _id: new ObjectId(), dealId: deal._id, senderId: null,
-        body: "RUSD funding confirmed on CKB testnet. The seller can now deliver the order.", kind: "SYSTEM", createdAt: now
+        body: "CKB funding confirmed on CKB testnet. The seller can now deliver the order.", kind: "SYSTEM", createdAt: now
       }, { session });
       await addAuditLog(this.database.collections, session, "chain:ckb-testnet", "DEAL", deal._id, "FUNDING_CONFIRMED", {
-        txHash: cell.txHash, outputIndex: cell.outIndex, amount: usdToRusd(deal.amountUsd.toString(), this.config.rusdDecimals)
+        txHash: cell.txHash, outputIndex: cell.outIndex, amount: ckbToShannons(deal.amountUsd.toString())
       });
       return true;
     });
@@ -601,22 +611,14 @@ export class DealService {
       return true;
     });
     if (!committed) return false;
-    // A seller-signed release pays the seller's CKB lock directly, so the deal is
-    // complete as soon as the transaction confirms. Only a platform-signed
-    // release continues into the Fiber payout pipeline.
-    const direct = deal.releaseDestination === "SELLER";
-    if (direct) {
-      await this.receipts.generate(deal._id);
-    } else {
-      await this.jobs.enqueuePayout(deal._id.toHexString());
-    }
+    // Every release now routes through the Fiber network. The escrow moves to
+    // the platform lock, and the platform pays the seller's Fiber invoice.
+    await this.jobs.enqueuePayout(deal._id.toHexString());
     const [buyer, seller] = await Promise.all([
       this.database.collections.users.findOne({ _id: deal.buyerId }),
       this.database.collections.users.findOne({ _id: deal.sellerId })
     ]);
-    const message = direct
-      ? "The release is confirmed. RUSD was paid directly to the seller's CKB wallet."
-      : "The escrow release is confirmed. Fiber payout is processing.";
+    const message = "The escrow release is confirmed. Fiber payout is processing.";
     if (buyer) await this.notifier.sendDealMessage(buyer.telegramId, message, deal._id.toHexString());
     if (seller) await this.notifier.sendDealMessage(seller.telegramId, message, deal._id.toHexString());
     return true;
@@ -638,7 +640,7 @@ export class DealService {
       return true;
     });
     if (refunded) {
-      await this.notifyParticipants(deal._id, "The escrow refund is confirmed. The RUSD is back with the buyer.");
+      await this.notifyParticipants(deal._id, "The escrow refund is confirmed. The CKB is back with the buyer.");
     }
     return refunded;
   }

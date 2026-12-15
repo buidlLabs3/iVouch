@@ -37,7 +37,7 @@ export const renderDeals = async (host: HTMLElement): Promise<void> => {
     const card = el("article", { class: "card listing-card" }, [
       el("div", { class: "listing-meta" }, [
         el("h3", { class: "clamp-2", text: deal.listing.title }),
-        el("div", { class: "price", text: money(deal.amountUsd) }, [el("small", { text: "RUSD" })])
+        el("div", { class: "price", text: money(deal.amountUsd) }, [el("small", { text: "CKB" })])
       ]),
       el("div", { class: "row-between" }, [
         el("span", { class: "seller", text: role + " · " + (counterparty.vouchName ?? counterparty.firstName) }),

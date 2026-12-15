@@ -63,9 +63,8 @@ export class FiberRpcClient implements PayoutPort {
       throw new Error("Seller invoice is not signed for the registered Fiber node.");
     }
     const udtAttribute = invoice.data.attrs.find((attribute) => "udt_script" in attribute || "udt_type_script" in attribute);
-    const script = udtAttribute?.["udt_script"] ?? udtAttribute?.["udt_type_script"];
-    if (!script || !sameScript(script, this.rusdScript)) {
-      throw new Error("Seller invoice does not request the configured RUSD testnet asset.");
+    if (udtAttribute) {
+      throw new Error("Seller invoice must request native CKB, not an RUSD asset.");
     }
   }
 

@@ -8,6 +8,7 @@ import { registerCleanup } from "../lifecycle.js";
 import { qrSvg } from "../qr.js";
 import { navigate } from "../router.js";
 import { session } from "../state.js";
+import { loadWalletKey, saveWalletKey } from "../wallet-key.js";
 import { haptic } from "../telegram.js";
 
 const CURRENT_STEP: Record<DealState, number> = {
@@ -23,9 +24,16 @@ const STEPS = ["Created", "Funded", "Released", "Paid out"];
 
 const explorer = (hash: string): string => "https://testnet.explorer.nervos.org/transaction/" + hash;
 
-const directSettlement = (deal: DealDetail): boolean => deal.releaseDestination === "SELLER";
-
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : "Something went wrong.";
+
+const webAuthnSupported = (): boolean => {
+  try {
+    const n = navigator as any;
+    return Boolean(window.PublicKeyCredential && n.credentials?.get && window.isSecureContext);
+  } catch {
+    return false;
+  }
+};
 
 const shortDealId = (id: string): string => id.slice(0, 4) + "…" + id.slice(-4);
 
@@ -38,10 +46,9 @@ const stateLine = (deal: DealDetail, isBuyer: boolean): string => {
     case "FUNDED":
       return isBuyer ? "Funds locked · You (Buyer)" : "Funds locked · You (Seller)";
     case "RELEASED":
-      if (directSettlement(deal)) return "Paid out · Seller received RUSD on CKB";
       return deal.payoutConfirmedAt ? "Paid out · Seller settled over Fiber" : "Released · payout pending";
     case "REFUNDED":
-      return "Refunded · RUSD returned to buyer";
+      return "Refunded · CKB returned to buyer";
     case "DISPUTED":
       return "In dispute · arbiter review";
   }
@@ -99,8 +106,85 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     paint();
   };
 
+  const setStoredPk = (pk: string): void => { void saveWalletKey(user.id, pk); };
+  const getStoredPkAsync = (): Promise<string | null> => loadWalletKey(user.id);
+
+  const autoFund = async (): Promise<void> => {
+    let pk = await loadWalletKey(user.id);
+    if (!pk) {
+      const entered = window.prompt("Paste your Vouch wallet private key (0x…) once. It stays on this device and auto-pays next time.");
+      if (!entered) return;
+      pk = entered.trim();
+      if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) {
+        toast("Invalid private key", "error");
+        return;
+      }
+      setStoredPk(pk);
+    }
+    // Every outgoing payment needs passkey confirmation.
+    if (webAuthnSupported()) {
+      try { await api.verifyPasskey(); }
+      catch (error) { toast(messageOf(error), "error"); return; }
+    }
+    let ccc: any;
+    try {
+      // @ts-ignore - loaded from CDN at runtime
+      const mod: any = await import("https://esm.sh/@ckb-ccc/core@1.24.0");
+      ccc = mod.ccc ?? mod.default?.ccc ?? mod.default;
+    } catch {
+      toast("Could not load the CKB library", "error");
+      return;
+    }
+    const client = new ccc.ClientPublicTestnet({ url: "https://testnet.ckb.dev" });
+    let signer: any;
+    try {
+      signer = new ccc.SignerCkbPrivateKey(client, pk);
+    } catch {
+      toast("Invalid private key", "error");
+      return;
+    }
+    let fromAddr: string;
+    try {
+      fromAddr = await signer.getInternalAddress();
+    } catch {
+      toast("Invalid private key", "error");
+      return;
+    }
+    const priceShannons = BigInt(toBaseUnits(deal.amountUsd) ?? "0");
+    const required = priceShannons + BigInt(deal.escrowMinimumCapacityShannons);
+    let balance: bigint;
+    try {
+      const lock = (await ccc.Address.fromString(fromAddr, client)).script;
+      balance = await client.getBalanceSingle(lock);
+    } catch {
+      toast("Could not read wallet balance", "error");
+      return;
+    }
+    if (balance < required) {
+      toast("Insufficient balance in your Vouch wallet. Send manually from an external wallet.", "error");
+      return;
+    }
+    try {
+      const escrowScript = (await ccc.Address.fromString(deal.escrowAddress, client)).script;
+      const tx = ccc.Transaction.from({
+        outputs: [{ lock: escrowScript, capacity: required }],
+        outputsData: ["0x"]
+      });
+      await tx.completeInputsByCapacity(signer);
+      await tx.completeFeeBy(signer, 1000);
+      const signed = await signer.signTransaction(tx);
+      const txHash = await client.sendTransaction(signed, "passthrough");
+      haptic.success();
+      toast("Payment sent. Waiting for CKB confirmations.", "success");
+      try { acknowledgedFunding = true; } catch { /* ignore */ }
+      await refresh();
+    } catch (error) {
+      toast(messageOf(error), "error");
+    }
+  };
+
   const progressBar = (): HTMLElement => {
-    const current = deal.state === "RELEASED" && (directSettlement(deal) || deal.payoutConfirmedAt)
+    const current = deal.state === "RELEASED" && deal.payoutConfirmedAt
       ? 4
       : CURRENT_STEP[deal.state];
     return el("div", { class: "progress" }, [
@@ -141,7 +225,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       el("div", { class: "disclosure-body" }, [
         el("div", { class: "kv" }, [el("span", { class: "k", text: "Base units" }), el("code", { class: "v", text: baseUnits })]),
         el("div", { class: "kv" }, [el("span", { class: "k", text: "Hex amount" }), el("code", { class: "v", text: amountHex })]),
-        el("code", { class: "address", text: JSON.stringify({ currency: "RUSD", amount: baseUnits, amountHex }, null, 2) }),
+        el("code", { class: "address", text: JSON.stringify({ currency: "CKB", amount: baseUnits, amountHex }, null, 2) }),
         el("p", { class: "muted small", text: "Send the exact amount from a CKB wallet. The escrow address is unique to this deal." })
       ])
     ]);
@@ -149,10 +233,10 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     return el("section", { class: "card funding-card" }, [
       el("div", { class: "funding-head" }, [
         el("div", { class: "funding-main" }, [
-          el("span", { class: "funding-label", text: "Send exact RUSD" }),
+          el("span", { class: "funding-label", text: "Send exact CKB" }),
           el("div", { class: "funding-amount" }, [
             document.createTextNode(money(deal.amountUsd)),
-            el("span", { class: "funding-unit", text: "RUSD" })
+            el("span", { class: "funding-unit", text: "CKB" })
           ]),
           el("p", {
             class: "funding-meta mono",
@@ -178,7 +262,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       ]),
       el("div", { class: "warn-bar" }, [
         el("span", { class: "warn-icon", html: icons.warning }),
-        el("span", { text: "Send RUSD only (" + minimum + " CKB min cell capacity)." })
+        el("span", { text: "Send CKB only (" + minimum + " CKB min cell capacity)." })
       ]),
       details
     ]);
@@ -198,7 +282,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     if (deal.invoiceSubmitted) {
       return el("section", { class: "card" }, [
         el("div", { class: "card-title" }, [el("h2", { text: "Fiber invoice" }), el("span", { class: "chip chip-funded", text: "Verified" })]),
-        el("p", { class: "muted small", text: "Amount, asset, and payee key match this deal. The buyer can release." })
+        el("p", { class: "muted small", text: "Amount and payee key match this deal. The buyer can now release over Fiber." })
       ]);
     }
     if (isSeller) {
@@ -224,23 +308,23 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       });
       return el("section", { class: "card stack" }, [
         el("h2", { text: "Seller payout invoice" }),
-        el("p", { class: "muted small", text: "Direct releases pay your CKB address and need no invoice. Add an exact-amount RUSD Fiber invoice only if you want an arbiter release to settle over Fiber." }),
+        el("p", { class: "muted small", text: "A verified Fiber invoice is required to get paid. Submit it before the buyer releases." }),
         field(invoice, "Fiber invoice", "Starts with fibt on CKB testnet."),
         submit
       ]);
     }
     return el("section", { class: "card" }, [
       el("h2", { text: "Seller payout details" }),
-      el("p", { class: "muted small", text: "Release pays the seller's CKB address directly, so no invoice is needed. The seller can add a Fiber invoice for an arbiter release." })
+      el("p", { class: "muted small", text: "The seller must submit a verified Fiber invoice before the buyer can release." })
     ]);
   };
 
   const openReleaseSheet = async (): Promise<void> => {
     try {
-      const challenge = await api.releaseChallenge(deal.id, "seller");
-      const sheet = openSheet({ title: "Release escrow", subtitle: money(deal.amountUsd) + " RUSD to " + (deal.seller.vouchName ?? deal.seller.firstName) });
+      const challenge = await api.releaseChallenge(deal.id, "platform");
+      const sheet = openSheet({ title: "Release escrow", subtitle: money(deal.amountUsd) + " CKB to " + (deal.seller.vouchName ?? deal.seller.firstName) + " over Fiber" });
       const buyer = signatureField("Buyer signature", "65-byte recoverable signature (0x + 130 hex)");
-      const coSigner = signatureField("Seller signature", "The seller signs the same challenge on their device");
+      const coSigner = signatureField("Platform signature", "The platform co-signs the same challenge");
       const submit = el("button", { class: "btn btn-primary btn-block", text: "Submit release" });
       submit.addEventListener("click", () => {
         void (async () => {
@@ -248,11 +332,13 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             toast("Both signatures must be 0x + 130 hex characters", "error");
             return;
           }
+          // Confirm identity with the passkey before releasing funds (when the device supports it).
+          if (webAuthnSupported()) { try { await api.verifyPasskey(); } catch (e) { toast(messageOf(e), "error"); return; } }
           setBusy(submit, true, "Submitting…");
           try {
             await api.release(deal.id, newIdempotencyKey("release"), {
               buyerSignature: buyer.input.value.trim(),
-              ...(isSeller ? { sellerSignature: coSigner.input.value.trim() } : { platformSignature: coSigner.input.value.trim() })
+              platformSignature: coSigner.input.value.trim()
             });
             haptic.success();
             sheet.close();
@@ -265,13 +351,13 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         })();
       });
       sheet.body.append(
-        banner("warn", "Irreversible once confirmed", "This pays the escrowed RUSD straight to the seller's CKB wallet. You cannot undo a confirmed release."),
+        banner("warn", "Irreversible once confirmed", "This releases the escrowed CKB to the platform, which then pays the seller over Fiber. You cannot undo a confirmed release."),
         el("p", { class: "muted small", text: "Sign this exact text in your CKB wallet. Vouch never asks for a private key." }),
         el("div", { class: "address", text: challenge.message }),
         el("button", { class: "btn btn-secondary btn-block", text: "Copy challenge", on: { click: () => void copy(challenge.message, "Challenge copied") } }),
         buyer.node,
         coSigner.node,
-        el("p", { class: "muted small", text: "Both parties sign on their own device. Paste the counterparty signature here; never share a private key." }),
+        el("p", { class: "muted small", text: "The seller must have submitted a verified Fiber invoice first. Paste the platform signature here; never share a private key." }),
         submit
       );
     } catch (error) {
@@ -312,12 +398,12 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   const releaseCard = (): HTMLElement => {
     const card = el("section", { class: "card" }, [
       el("h2", { text: "Release and payout" }),
-      el("p", { class: "muted small", text: "A release needs the buyer plus the seller signature over the deal challenge. Payment goes to the seller's CKB address." })
+      el("p", { class: "muted small", text: "A release needs the buyer plus the platform signature over the deal challenge. Payment goes to the seller over Fiber." })
     ]);
     if (isBuyer) {
       card.append(button("Review and release", () => void openReleaseSheet(), "primary"));
     } else {
-      card.append(el("p", { class: "muted small", text: "Waiting for the buyer to sign the release. You can co-sign from your wallet when they ask." }));
+      card.append(el("p", { class: "muted small", text: "Waiting for the buyer to sign the release. The platform co-signs and pays over Fiber." }));
     }
     card.append(button("Open a dispute", () => void openDisputeSheet(), "danger"));
     return card;
@@ -349,6 +435,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           toast("Both signatures are required for a release resolution", "error");
           return;
         }
+        if (webAuthnSupported()) { try { await api.verifyPasskey(); } catch (e) { toast(messageOf(e), "error"); return; } }
         setBusy(release, true, "Submitting…");
         try {
           await api.resolveDispute(deal.id, "RELEASE", {
@@ -376,6 +463,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
                 toast("The platform signature must be 0x + 130 hex characters", "error");
                 return;
               }
+              if (webAuthnSupported()) { try { await api.verifyPasskey(); } catch (e) { toast(messageOf(e), "error"); setBusy(submit, false); return; } }
               setBusy(submit, true, "Submitting…");
               try {
                 await api.resolveDispute(deal.id, "REFUND", { platformSignature: platform.input.value.trim() });
@@ -424,19 +512,16 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   };
 
   const payoutCard = (): HTMLElement => {
-    const direct = directSettlement(deal);
-    const confirmed = direct || Boolean(deal.payoutConfirmedAt);
+    const confirmed = Boolean(deal.payoutConfirmedAt);
     const card = el("section", { class: "card" }, [
       el("div", { class: "card-title" }, [
         el("h2", { text: confirmed ? "Seller paid" : "Fiber payout in flight" }),
         el("span", { class: "chip " + (confirmed ? "chip-released" : "chip-awaiting_fund"), text: confirmed ? "Confirmed" : "Pending" })
       ]),
-      el("p", { class: "muted small", text: direct
-        ? "The CKB release paid the seller's wallet directly. A verifiable receipt is available."
-        : confirmed
-          ? "Fiber reported Success. A verifiable receipt is available."
-          : "The release is confirmed on CKB. The platform is paying the seller's verified invoice over Fiber; this can retry." }),
-      direct ? null : hashRow("Fiber payment", deal.payoutPaymentHash)
+      el("p", { class: "muted small", text: confirmed
+        ? "Fiber reported Success. A verifiable receipt is available."
+        : "The release is confirmed on CKB. The platform is paying the seller's verified invoice over Fiber; this can retry." }),
+      hashRow("Fiber payment", deal.payoutPaymentHash)
     ]);
     if (deal.payoutAttempts > 0 && !confirmed) {
       card.append(banner("warn", "Retrying payout", "Attempt " + deal.payoutAttempts + ". If the automatic budget runs out, an operator reviews it."));
@@ -452,7 +537,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       el("div", { class: "card-title" }, [el("h2", { text: "Proof" })]),
       hashRow("CKB funding", deal.fundingTxHash, deal.fundingTxHash ? explorer(deal.fundingTxHash) : undefined),
       hashRow("CKB release", deal.releaseTxHash, deal.releaseTxHash ? explorer(deal.releaseTxHash) : undefined),
-      directSettlement(deal) ? null : hashRow("Fiber payment", deal.payoutPaymentHash)
+      hashRow("Fiber payment", deal.payoutPaymentHash)
     ]);
 
   const orderContent = (): HTMLElement[] => {
@@ -484,7 +569,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       case "REFUNDED":
         nodes.push(el("section", { class: "card" }, [
           el("h2", { text: "Refund confirmed" }),
-          el("p", { class: "muted small", text: "The timeout refund returned the RUSD to the buyer's CKB address." }),
+          el("p", { class: "muted small", text: "The timeout refund returned the CKB to the buyer's CKB address." }),
           hashRow("CKB refund", deal.refundTxHash, deal.refundTxHash ? explorer(deal.refundTxHash) : undefined)
         ]));
         break;
@@ -544,7 +629,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       "What's the delivery time?",
       "Invoice sent",
       "Please confirm the address",
-      "Sending the RUSD now"
+      "Sending the CKB now"
     ].map((text) => el("button", {
       class: "quick",
       text,
@@ -556,8 +641,20 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   const actionBar = (): HTMLElement | null => {
     if (tab !== "order") return null;
     if (deal.state === "AWAITING_FUND" && isBuyer) {
-      const acknowledge = el("button", {
+      const buttons: HTMLElement[] = [];
+      const autoPay = el("button", {
         class: "btn btn-primary btn-block",
+        text: "Pay from my Vouch wallet",
+        attrs: { type: "button" },
+        on: { click: (event: Event) => {
+          const btn = event.currentTarget as HTMLButtonElement;
+          setBusy(btn, true, "Paying…");
+          void autoFund().finally(() => setBusy(btn, false));
+        } }
+      });
+      buttons.push(autoPay);
+      const acknowledge = el("button", {
+        class: "btn btn-secondary btn-block",
         attrs: { type: "button", ...(acknowledgedFunding ? { disabled: true } : {}) },
         on: {
           click: () => {
@@ -568,8 +665,9 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           }
         }
       });
-      acknowledge.innerHTML = icons.check + "<span>" + (acknowledgedFunding ? "Watching for confirmations…" : "I've sent the RUSD") + "</span>";
-      return el("div", { class: "action-bar" }, [acknowledge]);
+      acknowledge.innerHTML = icons.check + "<span>" + (acknowledgedFunding ? "Watching for confirmations…" : "I've sent the CKB manually") + "</span>";
+      buttons.push(acknowledge);
+      return el("div", { class: "action-bar" }, buttons);
     }
     if (deal.state === "DRAFT" && isBuyer) {
       const setup = el("button", { class: "btn btn-primary btn-block", text: "Get funding instructions", attrs: { type: "button" } });

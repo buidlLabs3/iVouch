@@ -208,6 +208,10 @@ export class ApiClient {
     return this.request<{ privateKey: string; address: string }>("POST", "/api/wallets/create");
   }
 
+  public async balance(): Promise<{ address: string | null; ckbShannons: string; rusdAmount: string }> {
+    return this.request<{ address: string | null; ckbShannons: string; rusdAmount: string }>("GET", "/api/balance");
+  }
+
   public async updateProfile(patch: { vouchName?: string; ckbAddress?: string | null; fiberPubkey?: string | null; wallets?: Array<{ id?: string; type: "telegram" | "ckb"; label?: string | null; address: string; isDefault?: boolean }> }): Promise<User> {
     return this.request<User>("PATCH", "/api/me", { body: patch });
   }
@@ -228,6 +232,57 @@ export class ApiClient {
     const result = await this.request<{ accessToken: string; user: User }>("POST", "/api/passkeys/auth/verify", { body: { challengeToken, response }, auth: false });
     this.accessToken = result.accessToken;
     return result;
+  }
+
+  public setAccessToken(token: string): void {
+    this.accessToken = token;
+  }
+
+  public getAccessToken(): string | null {
+    return this.accessToken;
+  }
+
+  public async passkeyHandoffComplete(handoffId: string, challengeToken: string, response: unknown): Promise<{ verified: boolean }> {
+    return this.request<{ verified: boolean }>("POST", "/api/passkeys/handoff/complete", { body: { handoffId, challengeToken, response }, auth: false });
+  }
+
+  public async passkeyHandoffStatus(handoffId: string): Promise<{ status: "pending" | "done"; accessToken?: string }> {
+    return this.request<{ status: "pending" | "done"; accessToken?: string }>("GET", "/api/passkeys/handoff/status?handoffId=" + encodeURIComponent(handoffId), { auth: false });
+  }
+
+  public async verifyPasskey(): Promise<User> {
+    if (!window.PublicKeyCredential) {
+      throw new Error("Passkeys are not supported by this browser.");
+    }
+    if (!window.isSecureContext) {
+      throw new Error("Passkeys need a secure (HTTPS) connection.");
+    }
+    if (!navigator.credentials?.get) {
+      throw new Error("Passkeys are not available in this browser. Open Vouch in Chrome/Safari.");
+    }
+    const { options, challengeToken } = await this.passkeyAuthOptions();
+    const publicKey: any = { ...options };
+    publicKey.challenge = b64urlToBuffer(options.challenge);
+    if (Array.isArray(options.allowCredentials)) {
+      publicKey.allowCredentials = options.allowCredentials.map((c: any) => ({ ...c, id: b64urlToBuffer(c.id) }));
+    }
+    const cred = (await navigator.credentials.get({ publicKey })) as any;
+    if (!cred) throw new Error("Passkey authentication was cancelled.");
+    const response = cred.response as any;
+    const json = {
+      id: cred.id,
+      rawId: bufferToB64url(cred.rawId),
+      type: cred.type,
+      response: {
+        clientDataJSON: bufferToB64url(response.clientDataJSON),
+        authenticatorData: response.authenticatorData ? bufferToB64url(response.authenticatorData) : null,
+        signature: response.signature ? bufferToB64url(response.signature) : null,
+        userHandle: response.userHandle ? bufferToB64url(response.userHandle) : null
+      },
+      clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
+    };
+    const result = await this.passkeyAuthVerify(challengeToken, json);
+    return result.user;
   }
 
   public async config(): Promise<AppConfig> {

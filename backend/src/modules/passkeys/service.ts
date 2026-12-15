@@ -127,4 +127,21 @@ export class PasskeyService {
     const pair = await this.tokens.issue({ userId: user._id, telegramId: user.telegramId, vouchName: user.vouchName });
     return { user, accessToken: pair.accessToken, refreshToken: pair.refreshToken, refreshExpiresAt: pair.refreshExpiresAt };
   }
+
+  public async handoffComplete(handoffId: string, challengeToken: string, response: unknown): Promise<{ verified: boolean }> {
+    const result = await this.authenticationVerify(challengeToken, response);
+    const payload = JSON.stringify({ accessToken: result.accessToken });
+    await this.redis.set(`vouch:pkhandoff:${handoffId}`, payload, "EX", 300);
+    return { verified: true };
+  }
+
+  public async handoffStatus(handoffId: string): Promise<{ status: "pending" | "done"; accessToken?: string }> {
+    const raw = await this.redis.get(`vouch:pkhandoff:${handoffId}`);
+    if (!raw) return { status: "pending" };
+    let parsed: { accessToken?: string } = {};
+    try { parsed = JSON.parse(raw) as { accessToken?: string }; } catch { parsed = {}; }
+    await this.redis.del(`vouch:pkhandoff:${handoffId}`);
+    if (parsed.accessToken) return { status: "done", accessToken: parsed.accessToken };
+    return { status: "done" };
+  }
 }
