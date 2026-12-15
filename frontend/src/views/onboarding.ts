@@ -88,7 +88,7 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
       el("div", { class: "onb-center" }, [
         el("div", { class: "onb-spinner" }),
         el("h1", { class: "onb-title", text: "Creating your wallet" }),
-        el("p", { class: "onb-sub", text: "Non-custodial CKB & RUSD wallet. Your private key stays yours." })
+        el("p", { class: "onb-sub", text: "Non-custodial CKB wallet. Your private key stays yours." })
       ])
     ]);
     showStep(host, creating);
@@ -126,7 +126,7 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
     header(1),
     el("div", { class: "onb-body" }, [
       el("h1", { class: "onb-title", text: "Create your wallet" }),
-      el("p", { class: "onb-sub", text: "Non-custodial CKB & RUSD wallet. Your private key stays yours and autosaves to your encrypted Telegram cloud." }),
+      el("p", { class: "onb-sub", text: "Non-custodial CKB wallet. Your private key stays yours and autosaves to your encrypted Telegram cloud." }),
       el("div", { class: "onb-card" }, [
         el("div", { class: "onb-card-row onb-card-top" }, [
           el("div", { class: "onb-badge-green" }, [
