@@ -1,0 +1,13 @@
+# Exclude heavy/unnecessary paths from Vercel upload
+node_modules
+dist
+frontend/dist
+backend
+contracts
+docs
+ui
+.cargo
+.git
+*.md
+Dockerfile.bak
+*.log

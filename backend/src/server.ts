@@ -17,7 +17,7 @@ import type { NotificationPort } from "./ports.js";
 import { RedisRateLimiter } from "./security/rate-limit.js";
 import { TokenService } from "./security/tokens.js";
 import { AuthService } from "./modules/auth/service.js";
-import { registerAuthRoutes } from "./modules/auth/routes.js";
+import { registerAuthRoutes, requireUser } from "./modules/auth/routes.js";
 import { validateTelegramInitData } from "./security/telegram.js";
 import { ListingService } from "./modules/listings/service.js";
 import { registerListingRoutes } from "./modules/listings/routes.js";
@@ -226,6 +226,10 @@ export const buildServer = async (): Promise<{
   });
 
   registerAuthRoutes(app, auth, config, limiter);
+  app.post("/api/wallets/create", { preHandler: requireUser }, async () => {
+    const wallet = await ckb.createWallet();
+    return wallet;
+  });
   registerListingRoutes(app, listings);
   registerDealRoutes(app, deals, receipts);
   registerReceiptRoutes(app, receipts, config);

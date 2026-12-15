@@ -1,4 +1,5 @@
 import { ccc } from "@ckb-ccc/core";
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
 import { conflict, unavailable } from "../errors.js";
@@ -45,6 +46,23 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
   public constructor(appConfig: AppConfig) {
     this.config = appConfig;
     this.cccClient = new ccc.ClientPublicTestnet({ url: appConfig.ckbRpcUrl });
+  }
+
+  public async createWallet(): Promise<{ privateKey: string; address: string }> {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const privateKey = "0x" + randomBytes(32).toString("hex");
+      try {
+        const signer = new ccc.SignerCkbPrivateKey(this.cccClient, privateKey);
+        const address = await signer.getInternalAddress();
+        if (!address || !address.startsWith("ckt")) {
+          continue;
+        }
+        return { privateKey, address };
+      } catch {
+        // Retry with a new key when the random value is not a valid secp256k1 scalar.
+      }
+    }
+    throw new Error("Could not generate a CKB wallet.");
   }
 
   public async lockArgsFromAddress(address: string): Promise<string> {

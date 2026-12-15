@@ -10,6 +10,7 @@ import { needsYou, renderDeals } from "./views/deals.js";
 import { renderListing } from "./views/listing.js";
 import { renderListingForm } from "./views/listing-form.js";
 import { renderNotFound } from "./views/not-found.js";
+import { renderOnboarding } from "./views/onboarding.js";
 import { renderProfile } from "./views/profile.js";
 import { renderReceipt } from "./views/receipt.js";
 import { renderShop } from "./views/shop.js";
@@ -60,15 +61,15 @@ const topbar = (parts: string[]): HTMLElement => {
 };
 
 const navItems = [
-  { path: "/", label: "Wallets", icon: icons.person },
   { path: "/markets", label: "Markets", icon: icons.shop },
+  { path: "/", label: "Wallets", icon: icons.person },
   { path: "/deals", label: "Deals", icon: icons.handshake }
 ];
 
 const walletTabs = (active: string): HTMLElement =>
   el("div", { class: "wallet-tabs" }, [
-    el("button", { class: "wallet-tab" + (active === "/" ? " is-active" : ""), text: "Wallets", attrs: { type: "button" }, on: { click: () => navigate("/") } }),
     el("button", { class: "wallet-tab" + (active === "/markets" ? " is-active" : ""), text: "Markets", attrs: { type: "button" }, on: { click: () => navigate("/markets") } }),
+    el("button", { class: "wallet-tab" + (active === "/" ? " is-active" : ""), text: "Wallets", attrs: { type: "button" }, on: { click: () => navigate("/") } }),
     el("button", { class: "wallet-tab" + (active === "/deals" ? " is-active" : ""), text: "Deals", attrs: { type: "button" }, on: { click: () => navigate("/deals") } })
   ]);
 
@@ -124,7 +125,7 @@ const renderRoute = async (): Promise<void> => {
   try {
     switch (parts[0]) {
       case undefined:
-        await renderWallet(main);
+        renderWallet(main);
         break;
       case "markets":
         await renderShop(main);
@@ -213,12 +214,12 @@ const boot = async (): Promise<void> => {
   initTelegram();
   const deep = startParamRoute(startParam() ?? new URLSearchParams(window.location.search).get("startapp"));
   const currentHash = window.location.hash;
-  const looksLikeAppRoute = currentHash === "" || currentHash === "#" || /^#\/(deals|me|new|edit|listing|deal|receipt)(\/|$)/.test(currentHash);
+  const looksLikeAppRoute = currentHash === "" || currentHash === "#" || /^#\/(markets|deals|me|new|edit|listing|deal|receipt)(\/|$)/.test(currentHash);
   if (deep) {
     window.history.replaceState(null, "", "#" + deep);
   } else if (!looksLikeAppRoute) {
-    // Telegram puts initData in the URL hash; ignore it and start on the Shop screen.
-    window.history.replaceState(null, "", "#/");
+    // Telegram puts initData in the URL hash; ignore it and start on the Markets screen.
+    window.history.replaceState(null, "", "#/markets");
   }
 
   const api = new ApiClient(telegram?.initData ?? "");
@@ -226,7 +227,22 @@ const boot = async (): Promise<void> => {
     const user = await api.authenticate();
     const config = await api.config();
     setSession({ api, user, config });
-    if (!window.location.hash || window.location.hash === "#") window.history.replaceState(null, "", "#/");
+    const hasCkbWallet = Boolean(user.ckbAddress) || (user.wallets ?? []).some((w: any) => w.type === "ckb");
+    let onboarded = false;
+    try {
+      onboarded = localStorage.getItem("vouch_onboarded_" + user.id) === "1" || hasCkbWallet;
+      if (hasCkbWallet) localStorage.setItem("vouch_onboarded_" + user.id, "1");
+    } catch { /* ignore */ }
+    if (!onboarded) {
+      await renderOnboarding(host(), () => {
+        try { localStorage.setItem("vouch_onboarded_" + user.id, "1"); } catch { /* ignore */ }
+        if (!window.location.hash || window.location.hash === "#") window.history.replaceState(null, "", "#/markets");
+        void renderRoute();
+        window.addEventListener("hashchange", () => void renderRoute());
+      });
+      return;
+    }
+    if (!window.location.hash || window.location.hash === "#") window.history.replaceState(null, "", "#/markets");
     await renderRoute();
     window.addEventListener("hashchange", () => void renderRoute());
   } catch (error) {

@@ -67,7 +67,7 @@ export const renderDeals = async (host: HTMLElement): Promise<void> => {
         const action = document.createElement("button");
         action.className = "btn btn-primary";
         action.textContent = "Browse listings";
-        action.addEventListener("click", () => navigate("/"));
+        action.addEventListener("click", () => navigate("/markets"));
         list.querySelector(".empty")?.append(action);
       }
       return;

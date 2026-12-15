@@ -167,6 +167,7 @@ export class ApiClient {
   private readonly base: string;
   private accessToken: string | null = null;
   private refreshing: Promise<void> | null = null;
+  private reauthenticating = false;
 
   public constructor(initDataValue: string, base = "") {
     this.initData = initDataValue;
@@ -185,6 +186,10 @@ export class ApiClient {
 
   public async me(): Promise<User> {
     return this.request<User>("GET", "/api/me");
+  }
+
+  public async createWallet(): Promise<{ privateKey: string; address: string }> {
+    return this.request<{ privateKey: string; address: string }>("POST", "/api/wallets/create");
   }
 
   public async updateProfile(patch: { vouchName?: string; ckbAddress?: string | null; fiberPubkey?: string | null; wallets?: Array<{ id?: string; type: "telegram" | "ckb"; label?: string | null; address: string; isDefault?: boolean }> }): Promise<User> {
@@ -325,9 +330,27 @@ export class ApiClient {
       });
     };
     let response = await send();
-    if (response.status === 401 && options.auth !== false && this.initData) {
-      await this.refresh();
-      response = await send();
+    if (response.status === 401 && options.auth !== false && this.initData && !this.reauthenticating) {
+      this.reauthenticating = true;
+      let reauthed = false;
+      try {
+        try {
+          await this.refresh();
+          reauthed = true;
+        } catch {
+          try {
+            await this.authenticate();
+            reauthed = true;
+          } catch {
+            reauthed = false;
+          }
+        }
+      } finally {
+        this.reauthenticating = false;
+      }
+      if (reauthed) {
+        response = await send();
+      }
     }
     if (!response.ok) throw await parseError(response);
     if (response.status === 204) return undefined as T;

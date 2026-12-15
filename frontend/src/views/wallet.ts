@@ -4,21 +4,8 @@ import { navigate } from "../router.js";
 import { session } from "../state.js";
 import { icons } from "../icons.js";
 
-export const renderWallet = async (host: HTMLElement): Promise<void> => {
+export const renderWallet = (host: HTMLElement): void => {
   const { api, user } = session();
-  let lockedUsd = "0";
-  let lockedCount = 0;
-  try {
-    const page = await api.deals();
-    for (const deal of page.items) {
-      if (deal.buyerId === user.id && deal.state === "FUNDED") {
-        lockedUsd = String(Number(lockedUsd) + Number(deal.amountUsd));
-        lockedCount += 1;
-      }
-    }
-  } catch {
-    // Ignore; show zeros.
-  }
 
   const primary = (user.wallets ?? []).find((w) => w.type === "ckb" && w.isDefault) ?? (user.wallets ?? []).find((w) => w.type === "ckb");
   const address = primary?.address ?? user.ckbAddress ?? "—";
@@ -27,6 +14,9 @@ export const renderWallet = async (host: HTMLElement): Promise<void> => {
   const dollarIcon = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v10\"/><path d=\"M9.5 9.5c0-1.1 1.1-2 2.5-2s2.5.9 2.5 2-1.1 2-2.5 2-2.5.9-2.5 2 1.1 2 2.5 2 2.5-.9 2.5-2\"/></svg>";
   const lockIcon = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2\"/><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"/></svg>";
   const boltIcon = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M13 2 4 14h7l-1 8 9-12h-7l1-8z\"/></svg>";
+
+  const lockedCountEl = el("span", { class: "muted small", text: "0 active buyer deals" });
+  const lockedAmountEl = el("strong", { text: money("0") + " RUSD" });
 
   host.replaceChildren(
     // Balance section
@@ -50,6 +40,15 @@ export const renderWallet = async (host: HTMLElement): Promise<void> => {
       el("button", { class: "wallet-banner-btn", text: "Explore markets →", on: { click: () => navigate("/markets") } }),
       el("div", { class: "wallet-banner-watermark", text: "vouch.ckb" })
     ]),
+    // Testnet faucet help
+    el("div", { class: "card" }, [
+      el("p", { class: "muted small", text: "Need test funds? Copy your CKB address and claim from the faucet." }),
+      el("div", { class: "row", attrs: { style: "gap: 8px; margin-top: 8px;" } }, [
+        el("button", { class: "btn btn-secondary", text: "Copy address", attrs: { type: "button" }, on: { click: () => void navigator.clipboard.writeText(address).then(() => { /* copied */ }) } }),
+        el("button", { class: "btn btn-secondary", text: "Open CKB faucet", attrs: { type: "button" }, on: { click: () => window.open("https://faucet.nervos.org/", "_blank", "noopener") } }),
+        el("button", { class: "btn btn-secondary", text: "Open RUSD faucet", attrs: { type: "button" }, on: { click: () => window.open("https://testnet0815.stablepp.xyz/faucet", "_blank", "noopener") } })
+      ])
+    ]),
     // Wallets section
     el("div", { class: "wallet-section-head" }, [
       el("h2", { text: "Wallets" }),
@@ -71,10 +70,10 @@ export const renderWallet = async (host: HTMLElement): Promise<void> => {
         el("div", { class: "wallet-card-icon", html: lockIcon }),
         el("div", { class: "wallet-card-info" }, [
           el("strong", { text: "Locked in Escrow" }),
-          el("span", { class: "muted small", text: lockedCount + " active buyer deal" + (lockedCount === 1 ? "" : "s") })
+          lockedCountEl
         ]),
         el("div", { class: "wallet-card-amount" }, [
-          el("strong", { text: money(lockedUsd) + " RUSD" }),
+          lockedAmountEl,
           el("span", { class: "wallet-protected", text: "Protected" })
         ])
       ]),
@@ -91,4 +90,22 @@ export const renderWallet = async (host: HTMLElement): Promise<void> => {
       ])
     ])
   );
+
+  void (async () => {
+    try {
+      const page = await api.deals();
+      let lockedUsd = 0;
+      let lockedCount = 0;
+      for (const deal of page.items) {
+        if (deal.buyerId === user.id && deal.state === "FUNDED") {
+          lockedUsd += Number(deal.amountUsd);
+          lockedCount += 1;
+        }
+      }
+      lockedAmountEl.textContent = money(String(lockedUsd)) + " RUSD";
+      lockedCountEl.textContent = lockedCount + " active buyer deal" + (lockedCount === 1 ? "" : "s");
+    } catch {
+      // Ignore; leave zeros.
+    }
+  })();
 };
