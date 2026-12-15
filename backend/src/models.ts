@@ -24,6 +24,10 @@ export interface UserDocument {
   fiberPubkey: string | null;
   ckbAddress: string | null;
   wallets?: WalletDocument[];
+  passkeyCredentialId?: string | null;
+  passkeyPublicKey?: string | null;
+  passkeyCounter?: number;
+  passkeyTransports?: string[];
   createdAt: Date;
   updatedAt: Date;
 }

@@ -25,7 +25,8 @@ export const registerAuthRoutes = (app: FastifyInstance, service: AuthService, a
         photoUrl: result.user.photoUrl ?? null,
         ckbAddress: result.user.ckbAddress,
         fiberPubkey: result.user.fiberPubkey,
-        wallets: result.user.wallets ?? []
+        wallets: result.user.wallets ?? [],
+        hasPasskey: Boolean(result.user.passkeyCredentialId)
       }
     };
   });
@@ -62,6 +63,7 @@ export const registerAuthRoutes = (app: FastifyInstance, service: AuthService, a
       ckbAddress: user.ckbAddress,
       fiberPubkey: user.fiberPubkey,
       wallets: user.wallets ?? [],
+      hasPasskey: Boolean(user.passkeyCredentialId),
       isArbiter: appConfig.platformArbiterTelegramId !== null && user.telegramId === appConfig.platformArbiterTelegramId,
       createdAt: user.createdAt
     };

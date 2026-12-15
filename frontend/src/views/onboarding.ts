@@ -174,21 +174,46 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
     showStep(host, step2);
   };
 
+  const b64urlToBuffer = (value: string): ArrayBuffer => {
+    const pad = "=".repeat((4 - (value.length % 4)) % 4);
+    const b64 = (value + pad).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(b64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out.buffer;
+  };
+  const bufferToB64url = (buffer: ArrayBuffer): string => {
+    const bytes = new Uint8Array(buffer);
+    let str = "";
+    for (const b of bytes) str += String.fromCharCode(b);
+    return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
+
   const handlePasskey = async (): Promise<void> => {
     try {
       if (window.PublicKeyCredential && navigator.credentials?.create) {
-        const challenge = new Uint8Array(32);
-        crypto.getRandomValues(challenge);
-        await navigator.credentials.create({
-          publicKey: {
-            challenge,
-            rp: { name: "iVOUCH" },
-            user: { id: new TextEncoder().encode(user.id), name: user.vouchName ?? "user", displayName: user.firstName },
-            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-            authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
-            timeout: 60000
-          }
-        });
+        const opts = await api.passkeyRegisterOptions();
+        const publicKey: any = { ...opts };
+        publicKey.challenge = b64urlToBuffer(opts.challenge);
+        publicKey.user = { ...opts.user, id: b64urlToBuffer(opts.user.id) };
+        if (Array.isArray(opts.excludeCredentials)) {
+          publicKey.excludeCredentials = opts.excludeCredentials.map((c: any) => ({ ...c, id: b64urlToBuffer(c.id) }));
+        }
+        const cred = (await navigator.credentials.create({ publicKey })) as any;
+        if (cred) {
+          const response = cred.response as any;
+          const json = {
+            id: cred.id,
+            rawId: bufferToB64url(cred.rawId),
+            type: cred.type,
+            response: {
+              clientDataJSON: bufferToB64url(response.clientDataJSON),
+              attestationObject: bufferToB64url(response.attestationObject)
+            },
+            clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
+          };
+          await api.passkeyRegisterVerify(json);
+        }
       }
     } catch {
       // Proceed even if passkey creation fails or is unavailable.

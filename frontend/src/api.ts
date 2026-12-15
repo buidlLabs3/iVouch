@@ -1,3 +1,18 @@
+const b64urlToBuffer = (value: string): ArrayBuffer => {
+  const pad = "=".repeat((4 - (value.length % 4)) % 4);
+  const b64 = (value + pad).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out.buffer;
+};
+const bufferToB64url = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer);
+  let str = "";
+  for (const b of bytes) str += String.fromCharCode(b);
+  return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+
 export type DealState = "DRAFT" | "AWAITING_FUND" | "FUNDED" | "RELEASED" | "REFUNDED" | "DISPUTED";
 
 export interface Wallet {
@@ -19,6 +34,7 @@ export interface User {
   lastName: string | null;
   ckbAddress: string | null;
   fiberPubkey: string | null;
+  hasPasskey?: boolean;
   wallets: Wallet[];
   isArbiter?: boolean;
 }
@@ -196,6 +212,24 @@ export class ApiClient {
     return this.request<User>("PATCH", "/api/me", { body: patch });
   }
 
+  public async passkeyRegisterOptions(): Promise<any> {
+    return this.request<any>("POST", "/api/passkeys/register/options");
+  }
+
+  public async passkeyRegisterVerify(response: unknown): Promise<{ verified: boolean }> {
+    return this.request<{ verified: boolean }>("POST", "/api/passkeys/register/verify", { body: { response } });
+  }
+
+  public async passkeyAuthOptions(): Promise<{ options: any; challengeToken: string }> {
+    return this.request<{ options: any; challengeToken: string }>("POST", "/api/passkeys/auth/options", { auth: false });
+  }
+
+  public async passkeyAuthVerify(challengeToken: string, response: unknown): Promise<{ accessToken: string; user: User }> {
+    const result = await this.request<{ accessToken: string; user: User }>("POST", "/api/passkeys/auth/verify", { body: { challengeToken, response }, auth: false });
+    this.accessToken = result.accessToken;
+    return result;
+  }
+
   public async config(): Promise<AppConfig> {
     return this.request<AppConfig>("GET", "/api/config", { auth: false });
   }
@@ -342,7 +376,38 @@ export class ApiClient {
             await this.authenticate();
             reauthed = true;
           } catch {
-            reauthed = false;
+            // Fall back to passkey-based recovery on the same device.
+            try {
+              if (window.PublicKeyCredential && navigator.credentials?.get) {
+                const { options, challengeToken } = await this.passkeyAuthOptions();
+                const publicKey: any = { ...options };
+                publicKey.challenge = b64urlToBuffer(options.challenge);
+                if (Array.isArray(options.allowCredentials)) {
+                  publicKey.allowCredentials = options.allowCredentials.map((c: any) => ({ ...c, id: b64urlToBuffer(c.id) }));
+                }
+                const cred = (await navigator.credentials.get({ publicKey })) as any;
+                if (cred) {
+                  const response = cred.response as any;
+                  const json = {
+                    id: cred.id,
+                    rawId: bufferToB64url(cred.rawId),
+                    type: cred.type,
+                    response: {
+                      clientDataJSON: bufferToB64url(response.clientDataJSON),
+                      authenticatorData: response.authenticatorData ? bufferToB64url(response.authenticatorData) : null,
+                      signature: response.signature ? bufferToB64url(response.signature) : null,
+                      userHandle: response.userHandle ? bufferToB64url(response.userHandle) : null
+                    },
+                    clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
+                  };
+                  await this.passkeyAuthVerify(challengeToken, json);
+                  reauthed = true;
+                }
+              }
+            } catch {
+              reauthed = false;
+            }
+            if (!reauthed) reauthed = false;
           }
         }
       } finally {

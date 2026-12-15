@@ -18,6 +18,8 @@ import { RedisRateLimiter } from "./security/rate-limit.js";
 import { TokenService } from "./security/tokens.js";
 import { AuthService } from "./modules/auth/service.js";
 import { registerAuthRoutes, requireUser } from "./modules/auth/routes.js";
+import { PasskeyService } from "./modules/passkeys/service.js";
+import { registerPasskeyRoutes } from "./modules/passkeys/routes.js";
 import { validateTelegramInitData } from "./security/telegram.js";
 import { ListingService } from "./modules/listings/service.js";
 import { registerListingRoutes } from "./modules/listings/routes.js";
@@ -75,6 +77,7 @@ export const buildServer = async (): Promise<{
   const queues = new VouchQueues(config.redisUrl);
   const tokens = new TokenService(queues.redis, config);
   const auth = new AuthService(database, tokens, config);
+  const passkey = new PasskeyService({ database, redis: queues.redis, tokens, config });
   const listings = new ListingService(database, config);
   const ckb = new CkbTestnetClient(config);
   const fiber = new FiberRpcClient(config);
@@ -226,6 +229,7 @@ export const buildServer = async (): Promise<{
   });
 
   registerAuthRoutes(app, auth, config, limiter);
+  registerPasskeyRoutes(app, passkey, config);
   app.post("/api/wallets/create", { preHandler: requireUser }, async () => {
     const wallet = await ckb.createWallet();
     return wallet;

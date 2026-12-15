@@ -1,0 +1,56 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { PasskeyService } from "./service.js";
+import { requireUser } from "../../modules/auth/routes.js";
+import { unauthorized } from "../../errors.js";
+import type { AppConfig } from "../../config.js";
+
+const registerVerifySchema = z.object({ response: z.unknown() }).strict();
+const authVerifySchema = z.object({ challengeToken: z.string().min(1), response: z.unknown() }).strict();
+
+export const registerPasskeyRoutes = (
+  app: FastifyInstance,
+  service: PasskeyService,
+  appConfig: AppConfig
+): void => {
+  app.post("/api/passkeys/register/options", { preHandler: requireUser }, async (request) => {
+    const opts = await service.registrationOptions(request.vouchUser!.userId);
+    return opts;
+  });
+
+  app.post("/api/passkeys/register/verify", { preHandler: requireUser }, async (request) => {
+    const body = registerVerifySchema.parse(request.body);
+    return service.registrationVerify(request.vouchUser!.userId, body.response);
+  });
+
+  app.post("/api/passkeys/auth/options", async () => {
+    return service.authenticationOptions();
+  });
+
+  app.post("/api/passkeys/auth/verify", async (request, reply) => {
+    const body = authVerifySchema.parse(request.body);
+    const result = await service.authenticationVerify(body.challengeToken, body.response);
+    reply.setCookie("vouch_refresh", result.refreshToken, {
+      httpOnly: true,
+      secure: appConfig.cookieSecure,
+      sameSite: "strict",
+      path: "/api/auth",
+      expires: result.refreshExpiresAt
+    });
+    return {
+      accessToken: result.accessToken,
+      user: {
+        id: result.user._id.toHexString(),
+        telegramId: result.user.telegramId,
+        vouchName: result.user.vouchName,
+        firstName: result.user.firstName,
+        lastName: result.user.lastName,
+        photoUrl: result.user.photoUrl ?? null,
+        ckbAddress: result.user.ckbAddress,
+        fiberPubkey: result.user.fiberPubkey,
+        wallets: result.user.wallets ?? [],
+        hasPasskey: Boolean(result.user.passkeyCredentialId)
+      }
+    };
+  });
+};
