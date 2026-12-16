@@ -43,7 +43,7 @@ export class ReceiptService {
         dealId: dealId.toHexString(),
         listingTitle: listing.title,
         amountUsd: deal.amountUsd.toString(),
-        currency: "RUSD",
+        currency: "CKB",
         buyer: buyer.vouchName ?? buyer.firstName,
         seller: seller.vouchName ?? seller.firstName,
         fundingTxHash: deal.fundingTxHash,

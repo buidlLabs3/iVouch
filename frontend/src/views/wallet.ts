@@ -34,11 +34,11 @@ export const renderWallet = (host: HTMLElement): void => {
   const boltIcon = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M13 2 4 14h7l-1 8 9-12h-7l1-8z\"/></svg>";
 
   const lockedCountEl = el("span", { class: "muted small", text: "0 active buyer deals" });
-  const lockedAmountEl = el("strong", { text: money("0") + " RUSD" });
+  const lockedAmountEl = el("strong", { text: money("0") + " CKB" });
 
   const balanceAmountEl = el("div", { class: "wallet-balance-amount", text: "Loading…" });
-  const balanceRowEl = el("span", { text: "0.00 RUSD" });
-  const rusdCardAmountEl = el("strong", { text: "0.00 RUSD" });
+  const balanceRowEl = el("span", { text: "0.00 CKB" });
+  const rusdCardAmountEl = el("strong", { text: "0.00 CKB" });
   const ckbCardAmountEl = el("strong", { text: "0 CKB" });
 
   host.replaceChildren(
@@ -114,8 +114,8 @@ export const renderWallet = (host: HTMLElement): void => {
     const ckbStr = ckbFromShannons(ckbShannons);
     const rusdStr = rusdFromBase(rusdAmount, config.rusdDecimals);
     balanceAmountEl.textContent = money(rusdStr);
-    balanceRowEl.textContent = ckbStr + " CKB · " + rusdStr + " RUSD";
-    rusdCardAmountEl.textContent = rusdStr + " RUSD";
+    balanceRowEl.textContent = ckbStr + " CKB · " + rusdStr + " CKB";
+    rusdCardAmountEl.textContent = rusdStr + " CKB";
     ckbCardAmountEl.textContent = ckbStr + " CKB";
   };
 
@@ -150,7 +150,7 @@ export const renderWallet = (host: HTMLElement): void => {
           lockedCount += 1;
         }
       }
-      lockedAmountEl.textContent = money(String(lockedUsd)) + " RUSD";
+      lockedAmountEl.textContent = money(String(lockedUsd)) + " CKB";
       lockedCountEl.textContent = lockedCount + " active buyer deal" + (lockedCount === 1 ? "" : "s");
     } catch {
       // Ignore; leave zeros.

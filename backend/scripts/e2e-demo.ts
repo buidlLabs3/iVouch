@@ -88,19 +88,13 @@ const funding = await api("POST", "/api/deals/" + deal.id + "/payments", funding
   body: {}
 });
 
-const rusdScript = ccc.Script.from({
-  codeHash: funding.rusdTypeScript.code_hash,
-  hashType: funding.rusdTypeScript.hash_type,
-  args: funding.rusdTypeScript.args
-});
 const escrowAddress = await ccc.Address.fromString(funding.fundingAddress, client);
 const fundingTx = ccc.Transaction.from({ outputs: [] });
 fundingTx.addOutput({
   capacity: BigInt(funding.minimumCkbCapacityShannons),
-  lock: escrowAddress.script,
-  type: rusdScript
-}, "0x" + BigInt(funding.amount).toString(16).padStart(32, "0").match(/../g)!.reverse().join(""));
-await fundingTx.completeInputsByUdt(buyerSigner, rusdScript);
+  lock: escrowAddress.script
+}, "0x");
+await fundingTx.completeInputsByCapacity(buyerSigner);
 await fundingTx.completeFeeBy(buyerSigner);
 // CCC's Transaction class retains optional undefined fields that its TransactionLike type excludes under exact optional property checks.
 const fundingTxHash = await buyerSigner.sendTransaction(fundingTx as unknown as ccc.TransactionLike);

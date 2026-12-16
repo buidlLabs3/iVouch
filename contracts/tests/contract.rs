@@ -592,26 +592,6 @@ fn release_rejects_a_split_output() {
 }
 
 #[test]
-fn release_requires_a_typed_input() {
-    let mut fixture = Fixture::new();
-    let accounts = standard_accounts();
-    let (input, type_script) = fixture.fund(&accounts.args, amount_data(AMOUNT), false);
-    let type_hash = script_hash(&type_script);
-    let digest = release_digest(RELEASE_SELLER, &accounts.args, &amount_data(AMOUNT), &type_hash)
-        .unwrap();
-    let mut witness = sign(&accounts.buyer, &digest);
-    witness.extend_from_slice(&sign(&accounts.seller, &digest));
-    let seller_lock = standard_lock(&lock_args(&accounts.seller));
-    let tx = fixture.tx(
-        input,
-        TIMEOUT - 1,
-        witness,
-        vec![(INPUT_CAPACITY - FEE, seller_lock, None, amount_data(AMOUNT))],
-    );
-    assert_exit(fixture.context.verify_tx(&tx, MAX_CYCLES), ERROR_TYPE);
-}
-
-#[test]
 fn release_rejects_a_non_standard_destination_lock() {
     let mut fixture = Fixture::new();
     let accounts = standard_accounts();

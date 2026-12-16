@@ -320,12 +320,13 @@ export class DealService {
         await this.dropClaim(claim.id);
         throw conflict("platform_key_not_configured", "Automatic platform signing is not configured. Provide a platformSignature manually.");
       }
+      const typed = await this.escrowTransactions.fundingIsTyped(deal);
       const challenge = releaseMessage({
         mode: "platform",
         dealId: deal._id.toHexString(),
         lockArgs: deal.escrowLockArgs,
-        amountDataHex: rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals),
-        typeHash: scriptHash(this.config.rusdTypeScript)
+        amountDataHex: typed ? rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals) : "0x",
+        typeHash: typed ? scriptHash(this.config.rusdTypeScript) : "0x" + "00".repeat(32)
       });
       try {
         resolvedSignature = await this.escrowTransactions.signPlatformMessage(challenge);
@@ -389,14 +390,17 @@ export class DealService {
       _id: dealId,
       $or: [{ buyerId: user.userId }, { sellerId: user.userId }],
       state: { $in: ["FUNDED", "DISPUTED"] }
-    }, { projection: { _id: 1, escrowLockArgs: 1, amountUsd: 1 } });
+    }, { projection: { _id: 1, escrowLockArgs: 1, amountUsd: 1, fundingTxHash: 1, fundingOutputIndex: 1, fundingCapacity: 1 } });
     if (!deal) throw notFound("Funded deal");
+    const typed = await this.escrowTransactions.fundingIsTyped(deal);
+    const amountDataHex = typed ? rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals) : "0x";
+    const typeHash = typed ? scriptHash(this.config.rusdTypeScript) : "0x" + "00".repeat(32);
     return releaseMessage({
       mode,
       dealId: deal._id.toHexString(),
       lockArgs: deal.escrowLockArgs,
-      amountDataHex: rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals),
-      typeHash: scriptHash(this.config.rusdTypeScript)
+      amountDataHex,
+      typeHash
     });
   }
 
@@ -644,7 +648,11 @@ export class DealService {
       let page: Awaited<ReturnType<EscrowFundingPort["findFundingOutput"]>>;
       try { page = await this.escrowFunding.findFundingOutput(deal.escrowLockArgs, cursor); }
       catch { return { funded: false }; }
-      if (!page.cell) break;
+      if (!page.cell) {
+        if (!page.cursor) break;
+        cursor = page.cursor;
+        continue;
+      }
       if (page.cell.capacity >= expectedCapacity) {
         chosen = { txHash: page.cell.txHash, outIndex: page.cell.outIndex, blockNumber: page.cell.blockNumber, capacity: page.cell.capacity };
         break;

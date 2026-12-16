@@ -42,11 +42,11 @@ services:
       - key: RUSD_CELL_DEP_INDEX
         value: 0x0
       - key: ESCROW_SCRIPT_CODE_HASH
-        value: 0x808ed78dc804f529f407e9e62575eb4bf2cb92e20e6b52e84c580f065a840512
+        value: 0x427a22c92728ef7c84b159a08a775e62cc21c7fb3d92ca0c3fa1d9cdc2ac543c
       - key: ESCROW_SCRIPT_HASH_TYPE
         value: type
       - key: ESCROW_CELL_DEP_TX_HASH
-        value: 0x9ca26702dec253c96facd5b41f5c556bed4ea5c1b800b186f81f3fae5935de72
+        value: 0xed8fd69d6e15d415740fc273a51174a3719ffd1e8b73c1121735d2fd0fe97260
       - key: ESCROW_CELL_DEP_INDEX
         value: 0x0
       - key: ESCROW_PLATFORM_LOCK_HASH

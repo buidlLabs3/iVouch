@@ -45,6 +45,7 @@ export interface PayoutPort {
 export type ReleaseMode = "seller" | "platform";
 
 export interface EscrowTransactionPort {
+  fundingIsTyped(deal: DealDocument): Promise<boolean>;
   submitRelease(deal: DealDocument, buyerSignature: string, coSignerSignature: string | null, coSigner: ReleaseMode): Promise<string>;
   signPlatformMessage(message: string): Promise<string>;
   submitArbiterRefund(deal: DealDocument, platformSignature: string): Promise<string>;

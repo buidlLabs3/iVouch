@@ -48,7 +48,7 @@ export const registerReceiptRoutes = (app: FastifyInstance, service: ReceiptServ
       "<tr><th>" + escapeHtml(key) + "</th><td>" + escapeHtml(String(value ?? "")) + "</td></tr>"
     ).join("");
     const html = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Vouch receipt</title>" +
-      "<main><h1>Vouch payment receipt</h1><p class=\"meta\">Testnet RUSD escrow settled on CKB.</p><table><tbody>" + rows + "</tbody></table></main>" +
+      "<main><h1>Vouch payment receipt</h1><p class=\"meta\">Testnet CKB escrow settled on CKB.</p><table><tbody>" + rows + "</tbody></table></main>" +
       "<style>body{font:16px system-ui;margin:2rem auto;max-width:48rem;padding:0 1rem;color:#15212d}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.75rem;border-bottom:1px solid #d9e1e7}th{text-transform:capitalize;color:#52616d}.meta{color:#52616d}</style></html>";
     return reply
       .header("cache-control", "no-store")

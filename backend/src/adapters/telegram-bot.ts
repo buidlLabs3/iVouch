@@ -118,7 +118,7 @@ export class TelegramBotAdapter implements NotificationPort {
   }
 
   public async sendListingCard(chatId: string, title: string, priceUsd: string, listingId: string): Promise<void> {
-    await this.bot.api.sendMessage(chatId, title + " — $" + priceUsd + " RUSD", {
+    await this.bot.api.sendMessage(chatId, title + " — $" + priceUsd + " CKB", {
       reply_markup: new InlineKeyboard().url("Open in Vouch", this.miniAppLink("listing_" + listingId))
     });
   }
@@ -139,7 +139,7 @@ export class TelegramBotAdapter implements NotificationPort {
     }
     const listing = await this.handlers.createListing(identity, parsed.data);
     const keyboard = new InlineKeyboard().url("Open in Vouch", this.miniAppLink("listing_" + listing.id));
-    await context.reply("Listing created: " + parsed.data.title + " — $" + parsed.data.priceUsd + " RUSD", { reply_markup: keyboard });
+    await context.reply("Listing created: " + parsed.data.title + " — $" + parsed.data.priceUsd + " CKB", { reply_markup: keyboard });
   }
 
   private async handleBuy(context: Context): Promise<void> {

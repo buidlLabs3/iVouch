@@ -107,21 +107,45 @@ pub fn validate() -> Result<(), i8> {
             refund(&args, input_type_hash, &input_data[..], input_capacity)
         }
         130 => {
-            let type_hash = input_type_hash.ok_or(ERROR_TYPE)?;
-            let amount = read_amount(&input_data[..])?;
-            let seller_digest =
-                release_digest(RELEASE_SELLER, &raw_args[..], &input_data[..], &type_hash)?;
-            let platform_digest =
-                release_digest(RELEASE_PLATFORM, &raw_args[..], &input_data[..], &type_hash)?;
-            let co_signer = &signatures[65..130];
-            if verify_signature(&seller_digest, co_signer, args.seller).is_ok() {
-                verify_signature(&seller_digest, &signatures[0..65], args.buyer)?;
-                transfer(type_hash, args.seller, amount, input_capacity)
-            } else if verify_signature(&platform_digest, co_signer, args.platform).is_ok() {
-                verify_signature(&platform_digest, &signatures[0..65], args.buyer)?;
-                transfer(type_hash, args.platform, amount, input_capacity)
+            let input_type_hash =
+                load_cell_type_hash(0, Source::GroupInput).map_err(|_| ERROR_INPUT)?;
+            let amount_data = input_data;
+            if let Some(type_hash_bytes) = input_type_hash {
+                let type_hash = type_hash_bytes;
+                let amount = read_amount(&amount_data[..])?;
+                let seller_digest =
+                    release_digest(RELEASE_SELLER, &raw_args[..], &amount_data[..], &type_hash)?;
+                let platform_digest =
+                    release_digest(RELEASE_PLATFORM, &raw_args[..], &amount_data[..], &type_hash)?;
+                let co_signer = &signatures[65..130];
+                if verify_signature(&seller_digest, co_signer, args.seller).is_ok() {
+                    verify_signature(&seller_digest, &signatures[0..65], args.buyer)?;
+                    transfer(type_hash, args.seller, amount, input_capacity)
+                } else if verify_signature(&platform_digest, co_signer, args.platform).is_ok() {
+                    verify_signature(&platform_digest, &signatures[0..65], args.buyer)?;
+                    transfer(type_hash, args.platform, amount, input_capacity)
+                } else {
+                    Err(ERROR_SIGNATURE)
+                }
             } else {
-                Err(ERROR_SIGNATURE)
+                // Plain CKB escrow: no typed asset. Signatures commit to an
+                // empty amount and a zero type hash.
+                let empty: [u8; 0] = [];
+                let zero_type = [0u8; 32];
+                let seller_digest =
+                    release_digest(RELEASE_SELLER, &raw_args[..], &empty, &zero_type)?;
+                let platform_digest =
+                    release_digest(RELEASE_PLATFORM, &raw_args[..], &empty, &zero_type)?;
+                let co_signer = &signatures[65..130];
+                if verify_signature(&seller_digest, co_signer, args.seller).is_ok() {
+                    verify_signature(&seller_digest, &signatures[0..65], args.buyer)?;
+                    transfer_plain(args.seller, input_capacity)
+                } else if verify_signature(&platform_digest, co_signer, args.platform).is_ok() {
+                    verify_signature(&platform_digest, &signatures[0..65], args.buyer)?;
+                    transfer_plain(args.platform, input_capacity)
+                } else {
+                    Err(ERROR_SIGNATURE)
+                }
             }
         }
         _ => Err(ERROR_WITNESS),
@@ -194,6 +218,44 @@ fn transfer(
         input_capacity,
         Expect::Amount(amount),
     )
+}
+
+fn transfer_plain(destination: &[u8], input_capacity: u64) -> Result<(), i8> {
+    validate_output_plain(destination, input_capacity)
+}
+
+fn validate_output_plain(destination_args: &[u8], input_capacity: u64) -> Result<(), i8> {
+    let mut matched = 0usize;
+    let mut total_capacity = 0u64;
+    for (index, output_type_hash) in
+        QueryIter::new(load_cell_type_hash, Source::Output).enumerate()
+    {
+        if output_type_hash.is_some() {
+            continue;
+        }
+        let lock = load_cell_lock(index, Source::Output).map_err(|_| ERROR_OUTPUT)?;
+        if !is_standard_lock(&lock) || &lock.args().raw_data()[..] != destination_args {
+            return Err(ERROR_LOCK);
+        }
+        let data = load_cell_data(index, Source::Output).map_err(|_| ERROR_OUTPUT)?;
+        if !data.is_empty() {
+            return Err(ERROR_DATA);
+        }
+        total_capacity = total_capacity
+            .checked_add(load_cell_capacity(index, Source::Output).map_err(|_| ERROR_OUTPUT)?)
+            .ok_or(ERROR_CAPACITY)?;
+        matched += 1;
+        if matched > 1 {
+            return Err(ERROR_OUTPUT);
+        }
+    }
+    if matched != 1 {
+        return Err(ERROR_OUTPUT);
+    }
+    if total_capacity.saturating_add(MAX_FEE_SHANNONS) < input_capacity {
+        return Err(ERROR_CAPACITY);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

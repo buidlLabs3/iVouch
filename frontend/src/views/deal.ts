@@ -212,17 +212,12 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     }
     try {
       const funding = await api.requestPayment(deal.id, paymentKey());
-      const rusdScript = ccc.Script.from({
-        codeHash: funding.rusdTypeScript.code_hash,
-        hashType: funding.rusdTypeScript.hash_type,
-        args: funding.rusdTypeScript.args
-      });
       const escrowScript = (await ccc.Address.fromString(funding.fundingAddress, client)).script;
       const tx = ccc.Transaction.from({
-        outputs: [{ lock: escrowScript, type: rusdScript, capacity: BigInt(funding.minimumCkbCapacityShannons) }],
-        outputsData: ["0x" + BigInt(funding.amount).toString(16).padStart(32, "0").match(/../g)!.reverse().join("")]
+        outputs: [{ lock: escrowScript, capacity: BigInt(funding.minimumCkbCapacityShannons) }],
+        outputsData: ["0x"]
       });
-      await tx.completeInputsByUdt(signer, rusdScript);
+      await tx.completeInputsByCapacity(signer);
       await tx.completeFeeBy(signer, 1000);
       const signed = await signer.signTransaction(tx);
       const txHash = await client.sendTransaction(signed, "passthrough");
@@ -356,7 +351,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       ]),
       el("div", { class: "deal-amount" }, [
         document.createTextNode(amountRusd()),
-        el("span", { class: "deal-amount-unit", text: "RUSD" })
+        el("span", { class: "deal-amount-unit", text: "CKB" })
       ]),
       el("div", { class: "deal-status-box deal-status-box-green" }, [
         el("span", { class: "deal-status-icon green", html: icons.check }),
@@ -530,7 +525,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         ]),
         el("div", { class: "deal-amount" }, [
           document.createTextNode(amountRusd()),
-          el("span", { class: "deal-amount-unit", text: "RUSD" })
+          el("span", { class: "deal-amount-unit", text: "CKB" })
         ]),
         el("span", { class: "deal-pill", text: "Payout step" }),
         el("div", { class: "deal-invoice-label", text: "Payout mode" }),
@@ -549,7 +544,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         ]),
         el("div", { class: "deal-amount" }, [
           document.createTextNode(amountRusd()),
-          el("span", { class: "deal-amount-unit", text: "RUSD" })
+          el("span", { class: "deal-amount-unit", text: "CKB" })
         ]),
         el("span", { class: "deal-pill", text: "Payout step" }),
         el("div", { class: "deal-invoice-label", text: "Your Fiber payout invoice" }),
@@ -564,7 +559,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       el("div", { class: "deal-amount-row" }, [
         el("div", { class: "deal-amount" }, [
           document.createTextNode(amountRusd()),
-          el("span", { class: "deal-amount-unit", text: "RUSD" })
+          el("span", { class: "deal-amount-unit", text: "CKB" })
         ]),
         el("span", { class: "deal-pill", text: "Payout step" })
       ]),

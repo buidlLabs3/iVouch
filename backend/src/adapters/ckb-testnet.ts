@@ -125,6 +125,11 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     };
   }
 
+  public async fundingIsTyped(deal: DealDocument): Promise<boolean> {
+    const funded = await this.fundingCell(deal);
+    return Boolean(funded.type);
+  }
+
   public async submitRelease(
     deal: DealDocument,
     buyerSignature: string,
@@ -136,10 +141,6 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     }
     if (!isRecoverableSignature(buyerSignature) || !isRecoverableSignature(coSignerSignature)) {
       throw conflict("invalid_signature_format", "Escrow signatures must be 65-byte recoverable secp256k1 signatures.");
-    }
-    const funded = await this.fundingCell(deal);
-    if (!funded.type) {
-      throw conflict("typed_funding_required", "This escrow was funded without the RUSD type script, so it cannot be released. Refund it after the timeout or through the arbiter.");
     }
     const args = this.escrowArgs(deal);
     const amountData = this.amountData(deal);
@@ -170,21 +171,25 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
       throw conflict("invalid_signature_format", "Escrow signatures must be 65-byte recoverable secp256k1 signatures.");
     }
     const args = this.escrowArgs(deal);
+    const funded = await this.fundingCell(deal);
+    const outputData = funded.type ? this.amountData(deal) : "0x";
     return this.submitSpend(deal, {
       witnessLock: "0x" + platformSignature.slice(2),
       since: 0n,
       destinationArgs: "0x" + args.subarray(2, 22).toString("hex"),
-      outputData: this.amountData(deal)
+      outputData
     });
   }
 
   public async submitTimeoutRefund(deal: DealDocument): Promise<string> {
     const args = this.escrowArgs(deal);
+    const funded = await this.fundingCell(deal);
+    const outputData = funded.type ? this.amountData(deal) : "0x";
     return this.submitSpend(deal, {
       witnessLock: "0x",
       since: BigInt(deal.escrowTimeoutBlock),
       destinationArgs: "0x" + args.subarray(2, 22).toString("hex"),
-      outputData: this.amountData(deal)
+      outputData
     });
   }
 
@@ -257,6 +262,8 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     if (cursor) params.push(cursor);
     const cells = getCellsSchema.parse(await this.call("get_cells", params));
     for (const indexed of cells.objects) {
+      // Accept any escrow cell funded with CKB. The contract supports both typed
+      // and plain-CKB release, and refund paths handle either funding type.
       return {
         cursor: cells.last_cursor,
         cell: {
