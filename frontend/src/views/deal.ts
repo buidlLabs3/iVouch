@@ -211,12 +211,18 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       return;
     }
     try {
-      const escrowScript = (await ccc.Address.fromString(deal.escrowAddress, client)).script;
-      const tx = ccc.Transaction.from({
-        outputs: [{ lock: escrowScript, capacity: required }],
-        outputsData: ["0x"]
+      const funding = await api.requestPayment(deal.id, paymentKey());
+      const rusdScript = ccc.Script.from({
+        codeHash: funding.rusdTypeScript.code_hash,
+        hashType: funding.rusdTypeScript.hash_type,
+        args: funding.rusdTypeScript.args
       });
-      await tx.completeInputsByCapacity(signer);
+      const escrowScript = (await ccc.Address.fromString(funding.fundingAddress, client)).script;
+      const tx = ccc.Transaction.from({
+        outputs: [{ lock: escrowScript, type: rusdScript, capacity: BigInt(funding.minimumCkbCapacityShannons) }],
+        outputsData: ["0x" + BigInt(funding.amount).toString(16).padStart(32, "0").match(/../g)!.reverse().join("")]
+      });
+      await tx.completeInputsByUdt(signer, rusdScript);
       await tx.completeFeeBy(signer, 1000);
       const signed = await signer.signTransaction(tx);
       const txHash = await client.sendTransaction(signed, "passthrough");

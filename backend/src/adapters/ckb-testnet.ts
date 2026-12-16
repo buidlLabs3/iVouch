@@ -137,6 +137,10 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     if (!isRecoverableSignature(buyerSignature) || !isRecoverableSignature(coSignerSignature)) {
       throw conflict("invalid_signature_format", "Escrow signatures must be 65-byte recoverable secp256k1 signatures.");
     }
+    const funded = await this.fundingCell(deal);
+    if (!funded.type) {
+      throw conflict("typed_funding_required", "This escrow was funded without the RUSD type script, so it cannot be released. Refund it after the timeout or through the arbiter.");
+    }
     const args = this.escrowArgs(deal);
     const amountData = this.amountData(deal);
     const destination = coSigner === "seller"
@@ -316,6 +320,33 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     return envelope.data.result;
   }
 
+  private async fundingCell(deal: DealDocument): Promise<{ type: ccc.Script | null; data: string }> {
+    if (!deal.fundingTxHash || !deal.fundingOutputIndex) {
+      return { type: null, data: "0x" };
+    }
+    let result: any;
+    try {
+      result = await this.call("get_live_cell", [{ tx_hash: deal.fundingTxHash, index: deal.fundingOutputIndex }, true]);
+    } catch {
+      return { type: null, data: "0x" };
+    }
+    const output = result?.cell?.output ?? result?.result?.cell?.output ?? null;
+    const data = (result?.cell?.data?.content ?? result?.result?.cell?.data?.content ?? "0x") as string;
+    let type: ccc.Script | null = null;
+    if (output?.type) {
+      try {
+        type = ccc.Script.from({
+          codeHash: output.type.code_hash,
+          hashType: output.type.hash_type,
+          args: output.type.args
+        });
+      } catch {
+        type = null;
+      }
+    }
+    return { type, data };
+  }
+
   private async submitSpend(
     deal: DealDocument,
     plan: {
@@ -332,28 +363,39 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     if (!await this.getFundingOutput(deal.fundingTxHash, deal.fundingOutputIndex)) {
       throw conflict("escrow_cell_spent", "The confirmed escrow cell is no longer live.");
     }
+    const funded = await this.fundingCell(deal);
+    const typed = Boolean(funded.type);
+    const rusdType = typed ? this.rusdTypeScript() : undefined;
+    const outputData = typed ? plan.outputData : "0x";
     const capacity = BigInt(deal.fundingCapacity);
     const recipientLock = ccc.Script.from({
       codeHash: secpLockCodeHash,
       hashType: "type",
       args: plan.destinationArgs
     });
-    const minimumCapacity = BigInt(ccc.CellOutput.from({ lock: recipientLock }).occupiedSize);
+    const minimumCapacity = BigInt(ccc.CellOutput.from({ lock: recipientLock, type: rusdType ?? null }).occupiedSize) * 100000000n;
     const outputCapacity = capacity - ESCROW_FEE_SHANNONS;
     if (outputCapacity < minimumCapacity) {
       throw conflict("escrow_capacity_too_low", "The escrow cell needs additional CKB capacity to pay its release transaction fee.");
     }
+    const cellDeps: any[] = [
+      {
+        outPoint: { txHash: this.config.escrowCellDepTxHash, index: this.config.escrowCellDepIndex },
+        depType: "code"
+      }
+    ];
+    if (typed) {
+      cellDeps.push({
+        outPoint: { txHash: this.config.rusdCellDepTxHash, index: this.config.rusdCellDepIndex },
+        depType: "code"
+      });
+    }
     const transactionLike: ccc.TransactionLike = {
       version: 0,
-      cellDeps: [
-        {
-          outPoint: { txHash: this.config.escrowCellDepTxHash, index: this.config.escrowCellDepIndex },
-          depType: "code"
-        }
-      ],
+      cellDeps,
       inputs: [{ previousOutput: { txHash: deal.fundingTxHash, index: deal.fundingOutputIndex }, since: plan.since }],
-      outputs: [{ capacity: outputCapacity, lock: recipientLock }],
-      outputsData: ["0x"],
+      outputs: [{ capacity: outputCapacity, lock: recipientLock, type: rusdType ?? null }],
+      outputsData: [outputData],
       witnesses: [ccc.WitnessArgs.from({ lock: plan.witnessLock }).toHex()]
     };
     // Building the transaction validates the molecule shapes before broadcasting.
