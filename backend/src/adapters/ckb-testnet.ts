@@ -25,7 +25,7 @@ const tipHeaderSchema = z.object({ number: z.string().regex(/^0x[0-9a-fA-F]+$/) 
 const indexedCellSchema = z.object({
   block_number: z.string().regex(/^0x[0-9a-fA-F]+$/),
   out_point: z.object({ tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/), index: z.string() }),
-  cell_output: z.object({
+  output: z.object({
     capacity: z.string(),
     lock: z.object({ code_hash: z.string(), hash_type: z.string(), args: z.string() }),
     type: z.object({ code_hash: z.string(), hash_type: z.string(), args: z.string() }).nullable().optional()
@@ -249,7 +249,7 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
           outIndex: indexed.out_point.index,
           blockNumber: BigInt(indexed.block_number),
           amount: 0n,
-          capacity: BigInt(indexed.cell_output.capacity)
+          capacity: BigInt(indexed.output.capacity)
         }
       };
     }

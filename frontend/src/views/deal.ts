@@ -592,7 +592,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         ]));
         break;
       case "AWAITING_FUND":
-        if (paymentSent) {
+        if (paymentSent || paymentTxHash || fundingTxHash) {
           nodes.push(banner("success", "Payment sent ✓", "Waiting for 6 CKB confirmations. The deal moves to Funded automatically."));
         } else {
           nodes.push(fundingCard());
@@ -688,7 +688,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   const actionBar = (): HTMLElement | null => {
     if (tab !== "order") return null;
     if (deal.state === "AWAITING_FUND" && isBuyer) {
-      if (paymentSent) {
+      if (paymentSent || paymentTxHash || fundingTxHash) {
         return null;
       }
       const buttons: HTMLElement[] = [];
@@ -709,6 +709,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         on: {
           click: () => {
             acknowledgedFunding = true;
+            paymentSent = true;
+            writePaymentState(true, paymentTxHash ?? fundingTxHash);
             haptic.success();
             toast("Watching the CKB network for your deposit", "info");
             paint();
@@ -811,6 +813,10 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             if (result.txHash && result.txHash !== (paymentTxHash ?? fundingTxHash)) {
               fundingTxHash = result.txHash;
               if (!paymentTxHash) paymentTxHash = result.txHash;
+              if (!paymentSent) {
+                paymentSent = true;
+                writePaymentState(true, result.txHash);
+              }
               changed = true;
             }
             if (result.funded) {
