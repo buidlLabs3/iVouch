@@ -38,7 +38,6 @@ export const renderWallet = (host: HTMLElement): void => {
 
   const balanceAmountEl = el("div", { class: "wallet-balance-amount", text: "Loading…" });
   const balanceRowEl = el("span", { text: "0.00 CKB" });
-  const rusdCardAmountEl = el("strong", { text: "0.00 CKB" });
   const ckbCardAmountEl = el("strong", { text: "0 CKB" });
 
   host.replaceChildren(
@@ -56,7 +55,7 @@ export const renderWallet = (host: HTMLElement): void => {
     el("div", { class: "wallet-banner" }, [
       el("div", { class: "wallet-banner-text" }, [
         el("h2", { text: "Get tasks & discover" }),
-        el("p", { text: "Buy and sell with strangers inside Telegram. RUSD stays locked until both sides confirm." })
+        el("p", { text: "Buy and sell with strangers inside Telegram. CKB stays locked until both sides confirm." })
       ]),
       el("button", { class: "wallet-banner-btn", text: "Explore markets →", on: { click: () => navigate("/markets") } }),
       el("div", { class: "wallet-banner-watermark", text: "vouch.ckb" })
@@ -65,8 +64,7 @@ export const renderWallet = (host: HTMLElement): void => {
       el("p", { class: "muted small", text: "Need test funds? Copy your CKB address and claim from the faucet." }),
       el("div", { class: "row", attrs: { style: "gap: 8px; margin-top: 8px;" } }, [
         el("button", { class: "btn btn-secondary", text: "Copy address", attrs: { type: "button" }, on: { click: () => void navigator.clipboard.writeText(address).then(() => { /* copied */ }) } }),
-        el("button", { class: "btn btn-secondary", text: "Open CKB faucet", attrs: { type: "button" }, on: { click: () => window.open("https://faucet.nervos.org/", "_blank", "noopener") } }),
-        el("button", { class: "btn btn-secondary", text: "Open RUSD faucet", attrs: { type: "button" }, on: { click: () => window.open("https://testnet0815.stablepp.xyz/faucet", "_blank", "noopener") } })
+        el("button", { class: "btn btn-secondary", text: "Open CKB faucet", attrs: { type: "button" }, on: { click: () => window.open("https://faucet.nervos.org/", "_blank", "noopener") } })
       ])
     ]),
     el("div", { class: "wallet-section-head" }, [
@@ -74,17 +72,6 @@ export const renderWallet = (host: HTMLElement): void => {
       el("span", { class: "wallet-section-addr mono", text: shortAddr })
     ]),
     el("div", { class: "wallet-list" }, [
-      el("div", { class: "wallet-card" }, [
-        el("div", { class: "wallet-card-icon", html: dollarIcon }),
-        el("div", { class: "wallet-card-info" }, [
-          el("strong", { text: "RUSD" }),
-          el("span", { class: "muted small", text: "Available for escrow" })
-        ]),
-        el("div", { class: "wallet-card-amount" }, [
-          rusdCardAmountEl,
-          el("span", { class: "muted small", text: "$0.00" })
-        ])
-      ]),
       el("div", { class: "wallet-card" }, [
         el("div", { class: "wallet-card-icon", html: lockIcon }),
         el("div", { class: "wallet-card-info" }, [
@@ -110,12 +97,10 @@ export const renderWallet = (host: HTMLElement): void => {
     ])
   );
 
-  const applyBalance = (ckbShannons: string, rusdAmount: string): void => {
+  const applyBalance = (ckbShannons: string, _rusdAmount: string): void => {
     const ckbStr = ckbFromShannons(ckbShannons);
-    const rusdStr = rusdFromBase(rusdAmount, config.rusdDecimals);
-    balanceAmountEl.textContent = money(rusdStr);
-    balanceRowEl.textContent = ckbStr + " CKB · " + rusdStr + " CKB";
-    rusdCardAmountEl.textContent = rusdStr + " CKB";
+    balanceAmountEl.textContent = money(ckbStr) + " CKB";
+    balanceRowEl.textContent = ckbStr + " CKB";
     ckbCardAmountEl.textContent = ckbStr + " CKB";
   };
 

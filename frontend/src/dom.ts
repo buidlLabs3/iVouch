@@ -40,8 +40,8 @@ export const clear = (node: HTMLElement): void => {
 
 export const money = (value: string): string => {
   const amount = Number(value);
-  if (!Number.isFinite(amount)) return "$" + value;
-  return "$" + amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (!Number.isFinite(amount)) return value;
+  return amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
 export const shortHash = (value: string | null | undefined, head = 8, tail = 6): string => {

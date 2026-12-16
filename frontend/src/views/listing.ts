@@ -1,5 +1,6 @@
 import { ApiError, newIdempotencyKey, type Listing } from "../api.js";
-import { banner, button, confirmSheet, copy, el, hashRow, money, openSheet, setBusy, setHeaderTitle, stateChip, toast } from "../dom.js";
+import { banner, button, copy, el, hashRow, money, openSheet, setBusy, setHeaderSubtitle, setHeaderTitle, stateChip, toast } from "../dom.js";
+import { icons } from "../icons.js";
 import { navigate } from "../router.js";
 import { session } from "../state.js";
 import { haptic } from "../telegram.js";
@@ -35,6 +36,11 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
   try {
     listing = await api.listing(id);
     setHeaderTitle(listing.title);
+    setHeaderSubtitle("Listed by @" + (listing.seller.vouchName ?? listing.seller.firstName));
+    const shareBtn = document.getElementById("topbar-share");
+    if (shareBtn) {
+      shareBtn.onclick = () => shareSheet(listing.title, listing.shareUrl);
+    }
   } catch (error) {
     host.replaceChildren(
       banner("error", "Listing unavailable", error instanceof Error ? error.message : "It may have been hidden or removed.")
@@ -50,22 +56,40 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
   ];
   const blocked = readiness.filter((item) => !item.ok);
 
-  const price = el("div", { class: "deal-hero" }, [
-    el("div", { class: "amount" }, [document.createTextNode(money(listing.priceUsd)), el("small", { text: "CKB" })]),
-    el("p", { text: "Listed by " + (listing.seller.vouchName ?? listing.seller.firstName) })
+  const priceSection = el("div", { class: "listing-price-section" }, [
+    el("div", { class: "listing-price" }, [
+      document.createTextNode(money(listing.priceUsd)),
+      el("span", { class: "listing-price-badge", text: "CKB" })
+    ]),
+    el("div", { class: "listing-escrow-status" }, [
+      el("span", { class: "listing-escrow-icon", html: icons.shield }),
+      el("span", { text: "Held in escrow until you approve" })
+    ])
   ]);
 
-  const details = el("section", { class: "card" }, [
-    el("h2", { text: listing.title }),
-    el("p", { class: "muted", text: listing.description }),
+  const details = el("section", { class: "card listing-details-card" }, [
+    el("div", { class: "listing-details-head" }, [
+      el("h2", { text: listing.title }),
+      el("p", { class: "muted", text: listing.description })
+    ]),
     el("div", { class: "divider" }),
-    el("div", { class: "kv" }, [el("span", { class: "k", text: "Price" }), el("span", { class: "v", text: money(listing.priceUsd) + " CKB" })]),
-    el("div", { class: "kv" }, [el("span", { class: "k", text: "Network" }), el("span", { class: "v", text: "CKB testnet" })]),
-    el("div", { class: "kv" }, [el("span", { class: "k", text: "Protection" }), el("span", { class: "v", text: "2-signature escrow + timeout refund" })]),
-    hashRow("Share target", listing.shareUrl)
+    el("div", { class: "kv" }, [el("span", { class: "k", text: "Network" }), el("span", { class: "v", text: "CKB • Fiber" })]),
+    el("div", { class: "kv" }, [el("span", { class: "k", text: "Protection" }), el("span", { class: "v", text: "2-sig escrow + timeout refund" })]),
+    el("div", { class: "divider" }),
+    el("details", { class: "listing-disclosure" }, [
+      el("summary", { class: "listing-disclosure-summary" }, [
+        el("span", { text: "How escrow protects you" }),
+        el("span", { class: "chevron", html: icons.chevron })
+      ]),
+      el("div", { class: "listing-disclosure-body" }, [
+        el("p", { class: "muted small", text: "1. Your CKB is locked in a CKB escrow cell owned by you, the seller, and the platform." }),
+        el("p", { class: "muted small", text: "2. The seller delivers, then you release the escrow." }),
+        el("p", { class: "muted small", text: "3. You sign the release. If you never do, the contract lets you refund after the timeout." })
+      ])
+    ])
   ]);
 
-  host.replaceChildren(price, details);
+  host.replaceChildren(priceSection, details);
 
   if (owned) {
     host.append(
@@ -128,10 +152,20 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
       } catch {
         // Fall through to creating a new deal.
       }
-      const confirmed = await confirmSheet({
-        title: "Start this deal?",
-        message: "Vouch creates a private deal room and a dedicated CKB escrow address for " + money(listing.priceUsd) + " CKB. Nothing is charged until you send the exact CKB amount.",
-        confirmLabel: "Create deal"
+      const confirmed = await new Promise<boolean>((resolve) => {
+        const sheet = openSheet({ title: "Start this deal?" });
+        const cancel = el("button", { class: "btn btn-secondary btn-block", text: "Cancel", attrs: { type: "button" } });
+        const create = el("button", { class: "btn btn-primary btn-block", text: "Create deal", attrs: { type: "button" } });
+        cancel.addEventListener("click", () => { sheet.close(); resolve(false); });
+        create.addEventListener("click", () => { sheet.close(); resolve(true); });
+        sheet.body.append(
+          el("p", { class: "confirm-copy" }, [
+            document.createTextNode("Creates a private deal room and escrow address for "),
+            el("strong", { text: money(listing.priceUsd) + " CKB" }),
+            document.createTextNode(". Nothing is charged until you fund it.")
+          ]),
+          el("div", { class: "sheet-actions" }, [cancel, create])
+        );
       });
       if (!confirmed) { setBusy(buy, false); return; }
       setBusy(buy, true, "Creating deal…");
@@ -149,13 +183,5 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
     })();
   });
 
-  host.append(
-    el("section", { class: "card" }, [
-      el("h2", { text: "How escrow protects you" }),
-      el("p", { class: "muted small", text: "1. Your CKB is locked in a CKB escrow cell owned by you, the seller, and the platform." }),
-      el("p", { class: "muted small", text: "2. The seller delivers, then you release the escrow." }),
-      el("p", { class: "muted small", text: "3. You sign the release. If you never do, the contract lets you refund after the timeout." }),
-      buy
-    ])
-  );
+  host.append(el("div", { class: "action-bar" }, [buy]));
 };

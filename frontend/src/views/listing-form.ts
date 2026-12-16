@@ -120,7 +120,7 @@ export const renderListingForm = async (host: HTMLElement, id: string | null): P
       el("label", { class: "field" }, [
         el("span", { class: "field-label", text: "Price (CKB)" }),
         el("div", { class: "price-wrap" }, [
-          el("span", { class: "price-prefix", text: "$" }),
+          el("span", { class: "price-prefix", text: "" }),
           price,
           el("span", { class: "price-suffix", text: "CKB" })
         ]),
