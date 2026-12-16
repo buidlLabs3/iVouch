@@ -392,18 +392,32 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       const mode = external ? "platform" : "seller";
       const challenge = await api.releaseChallenge(deal.id, mode);
       const sheet = openSheet({ title: "Release escrow", subtitle: money(deal.amountUsd) + " CKB to " + (deal.seller.vouchName ?? deal.seller.firstName) + (external ? " over Fiber" : " directly") });
-      const buyer = signatureField("Buyer signature", "65-byte recoverable signature (0x + 130 hex)");
       const submit = el("button", { class: "btn btn-primary btn-block", text: "Submit release" });
       submit.addEventListener("click", () => {
         void (async () => {
-          if (!isSignature(buyer.input.value)) {
-            toast("Your signature must be 0x + 130 hex characters", "error");
-            return;
-          }
           if (webAuthnSupported()) { try { await api.verifyPasskey(); } catch (e) { toast(messageOf(e), "error"); return; } }
-          setBusy(submit, true, "Submitting…");
+          setBusy(submit, true, "Signing…");
           try {
-            await api.release(deal.id, newIdempotencyKey("release"), { buyerSignature: buyer.input.value.trim() });
+            let pk = await loadWalletKey(user.id);
+            if (!pk) {
+              const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the release. It stays on this device.");
+              if (!entered) { setBusy(submit, false); return; }
+              pk = entered.trim();
+              if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) { toast("Invalid private key", "error"); setBusy(submit, false); return; }
+              setStoredPk(pk);
+            }
+            let ccc: any;
+            try {
+              // @ts-ignore - loaded from CDN at runtime
+              const mod: any = await import("https://esm.sh/@ckb-ccc/core@1.24.0");
+              ccc = mod.ccc ?? mod.default?.ccc ?? mod.default;
+            } catch { toast("Could not load the CKB library", "error"); setBusy(submit, false); return; }
+            const client = new ccc.ClientPublicTestnet({ url: "https://testnet.ckb.dev" });
+            const signer = new ccc.SignerCkbPrivateKey(client, pk);
+            const signature = await signer.signMessageRaw(challenge.message);
+            const sig = signature.startsWith("0x") ? signature : "0x" + signature;
+            setBusy(submit, true, "Submitting…");
+            await api.release(deal.id, newIdempotencyKey("release"), { buyerSignature: sig });
             haptic.success();
             sheet.close();
             toast("Release submitted — waiting for CKB confirmation", "success");
@@ -423,10 +437,9 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         banner("warn", "Irreversible once confirmed", external
           ? "This releases the escrowed CKB to the platform, which then pays the seller over Fiber. You cannot undo a confirmed release."
           : "This releases the escrowed CKB directly to the seller's CKB address. You cannot undo a confirmed release."),
-        el("p", { class: "muted small", text: "Sign this exact text in your CKB wallet. Vouch never asks for a private key." }),
+        el("p", { class: "muted small", text: "Vouch signs the release with your stored wallet key. Vouch never asks for a private key." }),
         el("div", { class: "address", text: challenge.message }),
         el("button", { class: "btn btn-secondary btn-block", text: "Copy challenge", on: { click: () => void copy(challenge.message, "Challenge copied") } }),
-        buyer.node,
         el("p", { class: "muted small", text: hint }),
         submit
       );

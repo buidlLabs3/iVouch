@@ -395,7 +395,7 @@ export class DealService {
       mode,
       dealId: deal._id.toHexString(),
       lockArgs: deal.escrowLockArgs,
-      amountDataHex: rusdAmountDataHex("0", this.config.rusdDecimals),
+      amountDataHex: rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals),
       typeHash: scriptHash(this.config.rusdTypeScript)
     });
   }
