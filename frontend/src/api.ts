@@ -331,7 +331,7 @@ export class ApiClient {
     return this.request<FundingInstructions>("POST", "/api/deals/" + encodeURIComponent(id) + "/payments", { idempotencyKey, body: {} });
   }
 
-  public async checkFunding(id: string): Promise<{ funded: boolean }> {
+  public async checkFunding(id: string): Promise<{ funded: boolean; confirmations?: number; txHash?: string }> {
     return this.request<{ funded: boolean }>("POST", "/api/deals/" + encodeURIComponent(id) + "/check-funding");
   }
 

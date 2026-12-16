@@ -106,6 +106,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   let acknowledgedFunding = initialPayment.sent;
   let paymentSent = initialPayment.sent;
   let paymentTxHash: string | null = initialPayment.hash;
+  let fundingConfirmations: number | null = null;
+  let fundingTxHash: string | null = null;
   let closed = false;
 
   const paymentKey = (): string => {
@@ -123,6 +125,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     if (deal.state === "FUNDED" || deal.state === "RELEASED" || deal.state === "REFUNDED") {
       paymentSent = false;
       paymentTxHash = null;
+      fundingConfirmations = null;
+      fundingTxHash = null;
       writePaymentState(false, null);
     }
     paint();
@@ -206,6 +210,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       haptic.success();
       paymentSent = true;
       paymentTxHash = txHash;
+      fundingTxHash = txHash;
       acknowledgedFunding = true;
       writePaymentState(true, txHash);
       toast("Payment sent. Waiting for CKB confirmation.", "success");
@@ -257,23 +262,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     const priceShannons = BigInt(toBaseUnits(deal.amountUsd) ?? "0");
     const totalShannons = priceShannons + BigInt(deal.escrowMinimumCapacityShannons);
     const totalCkb = (Number(totalShannons) / 100_000_000).toFixed(8).replace(/\.?0+$/, "");
-    const baseUnits = toBaseUnits(deal.amountUsd) ?? "0";
-    const amountHex = "0x" + BigInt(baseUnits).toString(16);
-    const minimum = Math.round(Number(deal.escrowMinimumCapacityShannons) / 100_000_000);
     const qr = qrSvg(deal.escrowAddress);
-    const details = el("details", { class: "disclosure" }, [
-      el("summary", {}, [
-        el("span", { text: "Exact units, JSON & help" }),
-        el("span", { class: "chevron", html: icons.chevron })
-      ]),
-      el("div", { class: "disclosure-body" }, [
-        el("div", { class: "kv" }, [el("span", { class: "k", text: "Base units" }), el("code", { class: "v", text: baseUnits })]),
-        el("div", { class: "kv" }, [el("span", { class: "k", text: "Hex amount" }), el("code", { class: "v", text: amountHex })]),
-        el("code", { class: "address", text: JSON.stringify({ currency: "CKB", amount: baseUnits, amountHex }, null, 2) }),
-        el("p", { class: "muted small", text: "Send the exact amount from a CKB wallet. The escrow address is unique to this deal." })
-      ])
-    ]);
-
     return el("section", { class: "card funding-card" }, [
       el("div", { class: "funding-head" }, [
         el("div", { class: "funding-main" }, [
@@ -292,35 +281,37 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       el("div", { class: "address-box mono", text: deal.escrowAddress }),
       el("div", { class: "copy-row" }, [
         el("button", {
-          class: "btn btn-soft",
+          class: "btn btn-soft btn-block",
           html: icons.copy + "<span>Copy address</span>",
           attrs: { type: "button" },
           on: { click: () => void copy(deal.escrowAddress, "Address copied") }
-        }),
-        el("button", {
-          class: "btn btn-quiet",
-          html: icons.copy + "<span>Copy " + deal.amountUsd + "</span>",
-          attrs: { type: "button" },
-          on: { click: () => void copy(deal.amountUsd, "Amount copied") }
         })
       ]),
       el("div", { class: "warn-bar" }, [
         el("span", { class: "warn-icon", html: icons.warning }),
         el("span", { text: "Send at least " + totalCkb + " CKB (price + cell capacity)." })
-      ]),
-      details
+      ])
     ]);
   };
 
-  const networkCard = (): HTMLElement =>
-    el("section", { class: "card network-card" }, [
+  const networkCard = (): HTMLElement => {
+    const conf = Math.max(0, Math.min(6, fundingConfirmations ?? 0));
+    const tx = paymentTxHash ?? fundingTxHash;
+    const nodes: (HTMLElement | null)[] = [
       el("div", { class: "network-head" }, [
         el("strong", { text: "Waiting for CKB network" }),
-        el("span", { class: "network-count", text: "6 blocks" })
+        el("span", { class: "network-count", text: conf + "/6 blocks" })
       ]),
-      el("div", { class: "network-bars" }, Array.from({ length: 6 }, () => el("span", { class: "network-bar" }))),
+      el("div", { class: "network-bars" }, Array.from({ length: 6 }, (_, i) =>
+        el("span", { class: "network-bar" + (i < conf ? " done" : "") })
+      )),
       el("p", { class: "network-note", text: "~1–3 min after send · Credited after 6 CKB confirmations" })
-    ]);
+    ];
+    if (tx) {
+      nodes.push(el("a", { class: "btn btn-quiet btn-block", text: "View transaction", attrs: { href: explorer(tx), target: "_blank", rel: "noopener" } }));
+    }
+    return el("section", { class: "card network-card" }, nodes.filter(Boolean) as HTMLElement[]);
+  };
 
   const invoiceCard = (): HTMLElement => {
     if (deal.invoiceSubmitted) {
@@ -602,11 +593,12 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         break;
       case "AWAITING_FUND":
         if (paymentSent) {
-          nodes.push(banner("info", "Payment sent", "Waiting for 6 CKB confirmations. The deal moves to Funded automatically."));
+          nodes.push(banner("success", "Payment sent ✓", "Waiting for 6 CKB confirmations. The deal moves to Funded automatically."));
         }
         nodes.push(fundingCard(), networkCard());
         break;
       case "FUNDED":
+        nodes.push(banner("success", "Funding confirmed ✓", "Escrow funded. Seller can now deliver; buyer can release when ready."));
         nodes.push(invoiceCard(), releaseCard());
         break;
       case "DISPUTED": {
@@ -694,37 +686,24 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   const actionBar = (): HTMLElement | null => {
     if (tab !== "order") return null;
     if (deal.state === "AWAITING_FUND" && isBuyer) {
-      const buttons: HTMLElement[] = [];
       if (paymentSent) {
-        const sent = el("button", {
-          class: "btn btn-secondary btn-block",
-          text: "Payment sent — waiting for CKB confirmation",
-          attrs: { type: "button", disabled: true }
-        });
-        buttons.push(sent);
-        if (paymentTxHash) {
-          buttons.push(el("a", {
-            class: "btn btn-quiet btn-block",
-            text: "View transaction",
-            attrs: { href: explorer(paymentTxHash), target: "_blank", rel: "noopener" }
-          }));
-        }
-      } else {
-        const autoPay = el("button", {
-          class: "btn btn-primary btn-block",
-          text: "Pay from my Vouch wallet",
-          attrs: { type: "button" },
-          on: { click: (event: Event) => {
-            const btn = event.currentTarget as HTMLButtonElement;
-            setBusy(btn, true, "Paying…");
-            void autoFund().finally(() => setBusy(btn, false));
-          } }
-        });
-        buttons.push(autoPay);
+        return null;
       }
+      const buttons: HTMLElement[] = [];
+      const autoPay = el("button", {
+        class: "btn btn-primary btn-block",
+        text: "Pay from my Vouch wallet",
+        attrs: { type: "button" },
+        on: { click: (event: Event) => {
+          const btn = event.currentTarget as HTMLButtonElement;
+          setBusy(btn, true, "Paying…");
+          void autoFund().finally(() => setBusy(btn, false));
+        } }
+      });
+      buttons.push(autoPay);
       const acknowledge = el("button", {
         class: "btn btn-secondary btn-block",
-        attrs: { type: "button", ...(acknowledgedFunding || paymentSent ? { disabled: true } : {}) },
+        attrs: { type: "button", ...(acknowledgedFunding ? { disabled: true } : {}) },
         on: {
           click: () => {
             acknowledgedFunding = true;
@@ -734,7 +713,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           }
         }
       });
-      acknowledge.innerHTML = icons.check + "<span>" + (acknowledgedFunding || paymentSent ? "Watching for confirmations…" : "I've sent the CKB manually") + "</span>";
+      acknowledge.innerHTML = icons.check + "<span>" + (acknowledgedFunding ? "Watching for confirmations…" : "I've sent the CKB manually") + "</span>";
       buttons.push(acknowledge);
       return el("div", { class: "action-bar" }, buttons);
     }
@@ -795,15 +774,28 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         if (deal.state === "AWAITING_FUND") {
           try {
             const result = await api.checkFunding(id);
+            let changed = false;
+            if (typeof result.confirmations === "number" && result.confirmations !== fundingConfirmations) {
+              fundingConfirmations = result.confirmations;
+              changed = true;
+            }
+            if (result.txHash && result.txHash !== (paymentTxHash ?? fundingTxHash)) {
+              fundingTxHash = result.txHash;
+              if (!paymentTxHash) paymentTxHash = result.txHash;
+              changed = true;
+            }
             if (result.funded) {
               const fresh = await api.deal(id);
               deal = fresh;
               paymentSent = false;
               paymentTxHash = null;
+              fundingConfirmations = null;
+              fundingTxHash = null;
               writePaymentState(false, null);
               paint();
               return;
             }
+            if (changed) paint();
           } catch {
             // ignore; fall through to normal poll
           }

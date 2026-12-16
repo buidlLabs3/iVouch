@@ -115,12 +115,25 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
   buy.addEventListener("click", () => {
     void (async () => {
       haptic.tap();
+      setBusy(buy, true, "Checking…");
+      try {
+        const page = await api.deals();
+        const existing = page.items.find((d) => d.listingId === listing.id && d.buyerId === user.id && d.state !== "REFUNDED");
+        if (existing) {
+          haptic.success();
+          setBusy(buy, false);
+          navigate("/deal/" + existing.id);
+          return;
+        }
+      } catch {
+        // Fall through to creating a new deal.
+      }
       const confirmed = await confirmSheet({
         title: "Start this deal?",
         message: "Vouch creates a private deal room and a dedicated CKB escrow address for " + money(listing.priceUsd) + " CKB. Nothing is charged until you send the exact CKB amount.",
         confirmLabel: "Create deal"
       });
-      if (!confirmed) return;
+      if (!confirmed) { setBusy(buy, false); return; }
       setBusy(buy, true, "Creating deal…");
       try {
         const deal = await api.createDeal(listing.id, newIdempotencyKey("deal"));

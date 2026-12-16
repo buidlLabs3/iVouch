@@ -560,26 +560,28 @@ export class DealService {
     };
   }
 
-  public async checkFunding(user: AuthenticatedUser, dealId: ObjectId): Promise<boolean> {
+  public async checkFunding(user: AuthenticatedUser, dealId: ObjectId): Promise<{ funded: boolean; confirmations?: number; txHash?: string }> {
     const deal = await this.database.collections.deals.findOne({ _id: dealId, buyerId: user.userId, state: "AWAITING_FUND" });
-    if (!deal) return false;
+    if (!deal) return { funded: false };
     let tip: bigint;
     try { tip = await this.escrowFunding.bestBlockNumber(); }
-    catch { return false; }
+    catch { return { funded: false }; }
     let page: Awaited<ReturnType<EscrowFundingPort["findFundingOutput"]>>;
     try { page = await this.escrowFunding.findFundingOutput(deal.escrowLockArgs, undefined); }
-    catch { return false; }
-    if (!page.cell) return false;
-    if (page.cell.amount !== 0n) return false;
+    catch { return { funded: false }; }
+    if (!page.cell) return { funded: false };
+    if (page.cell.amount !== 0n) return { funded: false };
     const expectedCapacity = BigInt(ckbToShannons(deal.amountUsd.toString())) + BigInt(deal.escrowMinimumCapacityShannons);
-    if (page.cell.capacity + 200000n < expectedCapacity) return false;
+    if (page.cell.capacity + 200000n < expectedCapacity) return { funded: false };
     const confirmations = tip - page.cell.blockNumber + 1n;
-    if (confirmations < 6n) return false;
+    const txHash = page.cell.txHash;
+    if (confirmations < 6n) return { funded: false, confirmations: Number(confirmations), txHash };
     let live = false;
     try { live = await this.escrowFunding.getFundingOutput(page.cell.txHash, page.cell.outIndex); }
-    catch { return false; }
-    if (!live) return false;
-    return this.confirmFunding(deal, { txHash: page.cell.txHash, outIndex: page.cell.outIndex, capacity: page.cell.capacity });
+    catch { return { funded: false, confirmations: Number(confirmations), txHash }; }
+    if (!live) return { funded: false, confirmations: Number(confirmations), txHash };
+    const funded = await this.confirmFunding(deal, { txHash: page.cell.txHash, outIndex: page.cell.outIndex, capacity: page.cell.capacity });
+    return { funded, confirmations: Number(confirmations), txHash };
   }
 
   public async confirmFunding(deal: DealDocument, cell: { txHash: string; outIndex: string; capacity: bigint }): Promise<boolean> {
