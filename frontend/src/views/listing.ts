@@ -134,7 +134,7 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
     );
   }
 
-  const buy = el("button", { class: "btn btn-primary btn-block", text: "Start escrow deal" });
+  const buy = el("button", { class: "btn btn-primary btn-block listing-start-btn", text: "Start escrow deal" });
   buy.disabled = !config.escrowConfigured || !user.ckbAddress;
   buy.addEventListener("click", () => {
     void (async () => {
@@ -154,8 +154,8 @@ export const renderListing = async (host: HTMLElement, id: string): Promise<void
       }
       const confirmed = await new Promise<boolean>((resolve) => {
         const sheet = openSheet({ title: "Start this deal?" });
-        const cancel = el("button", { class: "btn btn-secondary btn-block", text: "Cancel", attrs: { type: "button" } });
-        const create = el("button", { class: "btn btn-primary btn-block", text: "Create deal", attrs: { type: "button" } });
+        const cancel = el("button", { class: "btn btn-secondary btn-block listing-sheet-cancel", text: "Cancel", attrs: { type: "button" } });
+        const create = el("button", { class: "btn btn-primary btn-block listing-sheet-create", text: "Create deal", attrs: { type: "button" } });
         cancel.addEventListener("click", () => { sheet.close(); resolve(false); });
         create.addEventListener("click", () => { sheet.close(); resolve(true); });
         sheet.body.append(

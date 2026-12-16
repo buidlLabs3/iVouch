@@ -127,7 +127,7 @@ export const openSheet = (options: SheetOptions): { body: HTMLElement; close: ()
         el("h2", { text: options.title }),
         options.subtitle ? el("p", { class: "muted", text: options.subtitle }) : null
       ]),
-      el("button", { class: "icon-btn", text: "✕", attrs: { "aria-label": "Close" }, on: { click: close } })
+      el("button", { class: "icon-btn sheet-close", text: "✕", attrs: { "aria-label": "Close" }, on: { click: close } })
     ]),
     body
   ]);
