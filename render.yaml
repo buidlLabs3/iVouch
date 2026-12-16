@@ -50,7 +50,9 @@ services:
       - key: ESCROW_CELL_DEP_INDEX
         value: 0x0
       - key: ESCROW_PLATFORM_LOCK_HASH
-        value: 0x25298138b59459c9b0b2a086ca1f80e54e7d9b9f
+        value: 0x2551efc2b860056616b810f86a49aae7e4851998
+      - key: ESCROW_PLATFORM_PRIVATE_KEY
+        sync: false
       - key: DEAL_TIMEOUT_HOURS
         value: "72"
       - key: ACCESS_TOKEN_TTL_SECONDS

@@ -87,6 +87,7 @@ export interface Deal {
   payoutConfirmedAt: string | null;
   payoutAttempts: number;
   invoiceSubmitted: boolean;
+  sellerSignatureOnFile: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -345,6 +346,10 @@ export class ApiClient {
 
   public async submitInvoice(id: string, invoice: string): Promise<void> {
     await this.request<void>("POST", "/api/deals/" + encodeURIComponent(id) + "/payout-invoice", { body: { invoice } });
+  }
+
+  public async approveRelease(id: string, signature: string): Promise<void> {
+    await this.request<void>("POST", "/api/deals/" + encodeURIComponent(id) + "/approve-release", { body: { signature } });
   }
 
   public async releaseChallenge(id: string, mode: "seller" | "platform" = "seller"): Promise<{

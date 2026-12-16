@@ -134,6 +134,7 @@ export class DealService {
       payoutConfirmedAt: null,
       payoutAttempts: 0,
       payoutFailureReason: null,
+      sellerReleaseSignature: null,
       createdAt: now,
       updatedAt: now
     };
@@ -253,6 +254,31 @@ export class DealService {
     });
   }
 
+  public async approveRelease(user: AuthenticatedUser, dealId: ObjectId, signature: string): Promise<void> {
+    if (!/^0x[0-9a-fA-F]{130}$/.test(signature.trim())) {
+      throw conflict("invalid_signature_format", "The seller signature must be 0x + 130 hex characters.");
+    }
+    const deal = await this.database.collections.deals.findOne({ _id: dealId, sellerId: user.userId, state: { $in: ["FUNDED", "DISPUTED"] } });
+    if (!deal) {
+      throw notFound("Funded deal");
+    }
+    const seller = await this.database.collections.users.findOne({ _id: user.userId });
+    if (seller?.fiberPubkey) {
+      throw conflict("external_fiber_node", "Sellers with an external Fiber node do not pre-approve; the buyer releases over Fiber.");
+    }
+    await this.database.transaction(async (session) => {
+      const updated = await this.database.collections.deals.updateOne(
+        { _id: dealId, sellerId: user.userId, state: { $in: ["FUNDED", "DISPUTED"] } },
+        { $set: { sellerReleaseSignature: signature.trim(), updatedAt: new Date() } },
+        { session }
+      );
+      if (updated.matchedCount !== 1) {
+        throw conflict("deal_state_changed", "The deal changed while the approval was being saved.");
+      }
+      await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "SELLER_RELEASE_APPROVED", { signature: signature.trim().slice(0, 12) + "…" });
+    });
+  }
+
   public async submitRelease(user: AuthenticatedUser, dealId: ObjectId, key: string, buyerSignature: string, coSignerSignature: string | null, coSigner: ReleaseMode | null): Promise<string> {
     // Claim the idempotency key before broadcasting. Two concurrent taps must not
     // create two on-chain release transactions.
@@ -274,30 +300,61 @@ export class DealService {
       await this.dropClaim(claim.id);
       throw notFound("Funded deal");
     }
-    if (!coSignerSignature || !coSigner) {
-      await this.dropClaim(claim.id);
-      throw conflict("cosignature_required", "Release requires the buyer and seller signatures, or a buyer and platform-verified release signature.");
-    }
     const seller = await this.database.collections.users.findOne({ _id: deal.sellerId });
     const sellerUsesFiber = Boolean(seller?.fiberPubkey);
-    if (coSigner === "platform") {
-      if (!sellerUsesFiber) {
-        await this.dropClaim(claim.id);
-        throw conflict("external_fiber_required", "A platform release needs an external Fiber node. Sellers without a node use a direct release instead.");
-      }
+    // When the buyer does not supply a co-signature, infer the mode and let the
+    // backend fill it in: the platform key signs for external sellers, and a
+    // pre-approved seller signature is used for Vouch-managed sellers.
+    let resolvedCoSigner: ReleaseMode;
+    let resolvedSignature: string;
+    if (coSignerSignature && coSigner) {
+      resolvedCoSigner = coSigner;
+      resolvedSignature = coSignerSignature;
+    } else if (sellerUsesFiber) {
+      resolvedCoSigner = "platform";
       if (!deal.payoutInvoice) {
         await this.dropClaim(claim.id);
         throw conflict("seller_invoice_required", "A platform release settles over Fiber, so the seller must submit a verified CKB Fiber invoice first.");
       }
-    } else if (coSigner === "seller") {
+      if (!this.config.escrowPlatformPrivateKey) {
+        await this.dropClaim(claim.id);
+        throw conflict("platform_key_not_configured", "Automatic platform signing is not configured. Provide a platformSignature manually.");
+      }
+      const challenge = releaseMessage({
+        mode: "platform",
+        dealId: deal._id.toHexString(),
+        lockArgs: deal.escrowLockArgs,
+        amountDataHex: rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals),
+        typeHash: scriptHash(this.config.rusdTypeScript)
+      });
+      try {
+        resolvedSignature = await this.escrowTransactions.signPlatformMessage(challenge);
+      } catch (error) {
+        await this.dropClaim(claim.id);
+        throw error;
+      }
+    } else {
+      resolvedCoSigner = "seller";
+      if (!deal.sellerReleaseSignature) {
+        await this.dropClaim(claim.id);
+        throw conflict("seller_signature_required", "The seller has not approved the release yet. Ask the seller to approve it in Vouch.");
+      }
+      resolvedSignature = deal.sellerReleaseSignature;
+    }
+    if (resolvedCoSigner === "platform") {
+      if (!sellerUsesFiber) {
+        await this.dropClaim(claim.id);
+        throw conflict("external_fiber_required", "A platform release needs an external Fiber node. Sellers without a node use a direct release instead.");
+      }
+    } else if (resolvedCoSigner === "seller") {
       if (sellerUsesFiber) {
         await this.dropClaim(claim.id);
         throw conflict("direct_release_not_allowed", "Sellers with an external Fiber node must release over Fiber. Clear the Fiber key to use a direct release.");
       }
-    } else {
-      await this.dropClaim(claim.id);
-      throw conflict("cosignature_required", "Release needs a seller or platform co-signature.");
     }
+    // reassign for downstream use
+    coSigner = resolvedCoSigner;
+    coSignerSignature = resolvedSignature;
     let txHash: string;
     try {
       txHash = await this.escrowTransactions.submitRelease(deal, buyerSignature, coSignerSignature, coSigner);

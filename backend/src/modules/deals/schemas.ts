@@ -11,7 +11,7 @@ export const releaseSchema = z.object({
   buyerSignature: z.string().regex(/^0x[0-9a-fA-F]{130}$/),
   sellerSignature: z.string().regex(/^0x[0-9a-fA-F]{130}$/).optional(),
   platformSignature: z.string().regex(/^0x[0-9a-fA-F]{130}$/).optional()
-}).strict().refine((value) => Boolean(value.sellerSignature) !== Boolean(value.platformSignature), "Provide exactly one seller or platform co-signature.");
+}).strict().refine((value) => !(value.sellerSignature && value.platformSignature), "Provide at most one seller or platform co-signature.");
 export const resolveDisputeSchema = z.object({
   resolution: z.enum(["RELEASE", "REFUND"]),
   buyerSignature: z.string().regex(/^0x[0-9a-fA-F]{130}$/).optional(),

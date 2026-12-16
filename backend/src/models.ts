@@ -71,6 +71,7 @@ export interface DealDocument {
   payoutConfirmedAt: Date | null;
   payoutAttempts?: number;
   payoutFailureReason?: string | null;
+  sellerReleaseSignature: string | null;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -359,11 +359,21 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           el("p", { class: "muted small", text: "Locked on Fiber until you release" })
         ])
       ]),
-      el("div", { class: "deal-status-box deal-status-box-blue" }, [
-        el("span", { class: "deal-status-icon blue", html: icons.clock }),
+      el("div", { class: "deal-status-box " + (deal.seller.fiberPubkey
+        ? (deal.invoiceSubmitted ? "deal-status-box-green" : "deal-status-box-blue")
+        : (deal.sellerSignatureOnFile ? "deal-status-box-green" : "deal-status-box-blue")) }, [
+        el("span", { class: "deal-status-icon " + (deal.seller.fiberPubkey
+          ? (deal.invoiceSubmitted ? "green" : "blue")
+          : (deal.sellerSignatureOnFile ? "green" : "blue")), html: deal.seller.fiberPubkey
+            ? (deal.invoiceSubmitted ? icons.check : icons.clock)
+            : (deal.sellerSignatureOnFile ? icons.check : icons.clock) }),
         el("div", {}, [
-          el("strong", { text: "Waiting for seller" }),
-          el("p", { class: "muted small", text: deal.seller.fiberPubkey ? "Seller must submit a Fiber invoice" : "Vouch will pay the seller's CKB address directly" })
+          el("strong", { text: deal.seller.fiberPubkey
+            ? (deal.invoiceSubmitted ? "Seller invoice received" : "Waiting for seller")
+            : (deal.sellerSignatureOnFile ? "Seller approved release" : "Waiting for seller approval") }),
+          el("p", { class: "muted small", text: deal.seller.fiberPubkey
+            ? (deal.invoiceSubmitted ? "Buyer can release over Fiber." : "Seller must submit a Fiber invoice.")
+            : (deal.sellerSignatureOnFile ? "Vouch will apply the seller signature automatically." : "Vouch will pay the seller's CKB address directly.") })
         ])
       ]),
       el("details", { class: "deal-disclosure" }, [
@@ -383,23 +393,17 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       const challenge = await api.releaseChallenge(deal.id, mode);
       const sheet = openSheet({ title: "Release escrow", subtitle: money(deal.amountUsd) + " CKB to " + (deal.seller.vouchName ?? deal.seller.firstName) + (external ? " over Fiber" : " directly") });
       const buyer = signatureField("Buyer signature", "65-byte recoverable signature (0x + 130 hex)");
-      const coSigner = signatureField(external ? "Platform signature" : "Seller signature", external ? "The platform co-signs the same challenge" : "The seller co-signs the same challenge");
       const submit = el("button", { class: "btn btn-primary btn-block", text: "Submit release" });
       submit.addEventListener("click", () => {
         void (async () => {
-          if (!isSignature(buyer.input.value) || !isSignature(coSigner.input.value)) {
-            toast("Both signatures must be 0x + 130 hex characters", "error");
+          if (!isSignature(buyer.input.value)) {
+            toast("Your signature must be 0x + 130 hex characters", "error");
             return;
           }
           if (webAuthnSupported()) { try { await api.verifyPasskey(); } catch (e) { toast(messageOf(e), "error"); return; } }
           setBusy(submit, true, "Submitting…");
           try {
-            const sigs: { buyerSignature: string; platformSignature?: string; sellerSignature?: string } = {
-              buyerSignature: buyer.input.value.trim()
-            };
-            if (external) sigs.platformSignature = coSigner.input.value.trim();
-            else sigs.sellerSignature = coSigner.input.value.trim();
-            await api.release(deal.id, newIdempotencyKey("release"), sigs);
+            await api.release(deal.id, newIdempotencyKey("release"), { buyerSignature: buyer.input.value.trim() });
             haptic.success();
             sheet.close();
             toast("Release submitted — waiting for CKB confirmation", "success");
@@ -410,6 +414,11 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           }
         })();
       });
+      const hint = external
+        ? "Vouch signs the platform co-signature automatically. The seller must have submitted a verified Fiber invoice first."
+        : (deal.sellerSignatureOnFile
+            ? "The seller has already approved this release. Vouch applies the seller's signature automatically."
+            : "The seller has not approved yet. Ask the seller to open this deal and tap Approve release.");
       sheet.body.append(
         banner("warn", "Irreversible once confirmed", external
           ? "This releases the escrowed CKB to the platform, which then pays the seller over Fiber. You cannot undo a confirmed release."
@@ -418,10 +427,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         el("div", { class: "address", text: challenge.message }),
         el("button", { class: "btn btn-secondary btn-block", text: "Copy challenge", on: { click: () => void copy(challenge.message, "Challenge copied") } }),
         buyer.node,
-        coSigner.node,
-        el("p", { class: "muted small", text: external
-          ? "The seller must have submitted a verified Fiber invoice first. Paste the platform signature here; never share a private key."
-          : "Get the seller's signature over this challenge. Paste it here; never share a private key." }),
+        el("p", { class: "muted small", text: hint }),
         submit
       );
     } catch (error) {
@@ -461,6 +467,43 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
 
   const invoiceCardSeller = (): HTMLElement => {
     if (!deal.seller.fiberPubkey) {
+      const approved = Boolean(deal.sellerSignatureOnFile);
+      const approve = el("button", { class: "btn btn-primary btn-block", text: approved ? "Release approved ✓" : "Approve release", attrs: { type: "button", ...(approved ? { disabled: true } : {}) } });
+      if (!approved) {
+        approve.addEventListener("click", () => {
+          void (async () => {
+            setBusy(approve, true, "Signing…");
+            try {
+              const challenge = await api.releaseChallenge(deal.id, "seller");
+              let pk = await loadWalletKey(user.id);
+              if (!pk) {
+                const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the approval. It stays on this device.");
+                if (!entered) { setBusy(approve, false); return; }
+                pk = entered.trim();
+                if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) { toast("Invalid private key", "error"); setBusy(approve, false); return; }
+                setStoredPk(pk);
+              }
+              let ccc: any;
+              try {
+                // @ts-ignore
+                const mod: any = await import("https://esm.sh/@ckb-ccc/core@1.24.0");
+                ccc = mod.ccc ?? mod.default?.ccc ?? mod.default;
+              } catch { toast("Could not load the CKB library", "error"); setBusy(approve, false); return; }
+              const client = new ccc.ClientPublicTestnet({ url: "https://testnet.ckb.dev" });
+              const signer = new ccc.SignerCkbPrivateKey(client, pk);
+              const signature = await signer.signMessageRaw(challenge.message);
+              const sig = signature.startsWith("0x") ? signature : "0x" + signature;
+              await api.approveRelease(deal.id, sig);
+              haptic.success();
+              toast("Release approved. The buyer can now release.", "success");
+              await refresh();
+            } catch (error) {
+              setBusy(approve, false);
+              toast(messageOf(error), "error");
+            }
+          })();
+        });
+      }
       return el("section", { class: "card deal-card" }, [
         el("div", { class: "deal-funded-confirmed" }, [
           el("span", { class: "deal-icon-green", html: icons.check }),
@@ -472,7 +515,9 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         ]),
         el("span", { class: "deal-pill", text: "Payout step" }),
         el("div", { class: "deal-invoice-label", text: "Payout mode" }),
-        el("p", { class: "muted small", text: "Vouch-managed: Vouch will pay your CKB address directly when the buyer releases. No invoice needed." })
+        el("p", { class: "muted small", text: "Vouch-managed: Vouch will pay your CKB address directly when the buyer releases. No invoice needed." }),
+        el("p", { class: "muted small", text: approved ? "You have approved the release. The buyer can release now." : "Approve the release so the buyer can release the escrow to you." }),
+        approve
       ]);
     }
     const input = el("input", { class: "deal-input", attrs: { placeholder: "fibt1…", autocomplete: "off", spellcheck: "false" } });

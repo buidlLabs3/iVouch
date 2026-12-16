@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { toObjectId } from "../../database.js";
 import { badRequest } from "../../errors.js";
@@ -116,13 +117,22 @@ export const registerDealRoutes = (app: FastifyInstance, service: DealService, r
     const dealId = toObjectId(params.dealId);
     if (!dealId) throw badRequest("invalid_id", "Deal id is invalid.");
     const key = readIdempotencyKey(request.headers["idempotency-key"]);
-    const coSigner = body.sellerSignature ? "seller" : "platform";
+    const coSigner = body.sellerSignature ? "seller" : body.platformSignature ? "platform" : null;
     const txHash = await service.submitRelease(request.vouchUser!, dealId, key, body.buyerSignature,
       body.sellerSignature ?? body.platformSignature ?? null, coSigner);
     return reply.code(202).send({
       dealId: dealId.toHexString(), state: "FUNDED", releaseTxHash: txHash,
       releaseDestination: coSigner === "seller" ? "SELLER" : "PLATFORM", confirmationPending: true
     });
+  });
+
+  app.post("/api/deals/:dealId/approve-release", { preHandler: requireUser }, async (request, reply) => {
+    const params = dealParamsSchema.parse(request.params);
+    const body = z.object({ signature: z.string().regex(/^0x[0-9a-fA-F]{130}$/) }).parse(request.body);
+    const dealId = toObjectId(params.dealId);
+    if (!dealId) throw badRequest("invalid_id", "Deal id is invalid.");
+    await service.approveRelease(request.vouchUser!, dealId, body.signature);
+    return reply.code(204).send();
   });
 
   app.get("/api/deals/:dealId/release-challenge", { preHandler: requireUser }, async (request) => {
@@ -194,6 +204,7 @@ const serializeDeal = (deal: DealDocument): Record<string, unknown> => ({
   releaseDestination: deal.releaseDestination, refundTxHash: deal.refundTxHash, payoutPaymentHash: deal.payoutPaymentHash,
   payoutConfirmedAt: deal.payoutConfirmedAt, payoutAttempts: deal.payoutAttempts ?? 0,
   invoiceSubmitted: deal.payoutInvoice !== null,
+  sellerSignatureOnFile: deal.sellerReleaseSignature !== null,
   createdAt: deal.createdAt, updatedAt: deal.updatedAt
 });
 

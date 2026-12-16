@@ -46,6 +46,7 @@ export type ReleaseMode = "seller" | "platform";
 
 export interface EscrowTransactionPort {
   submitRelease(deal: DealDocument, buyerSignature: string, coSignerSignature: string | null, coSigner: ReleaseMode): Promise<string>;
+  signPlatformMessage(message: string): Promise<string>;
   submitArbiterRefund(deal: DealDocument, platformSignature: string): Promise<string>;
   submitTimeoutRefund(deal: DealDocument): Promise<string>;
   transactionStatus(txHash: string): Promise<"pending" | "committed" | "rejected">;

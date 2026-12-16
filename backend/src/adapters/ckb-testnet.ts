@@ -150,6 +150,17 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     });
   }
 
+  public async signPlatformMessage(message: string): Promise<string> {
+    if (!this.config.escrowPlatformPrivateKey) {
+      throw conflict("platform_key_not_configured", "The platform private key is not configured.");
+    }
+    const client = this.cccClient;
+    const signer = new ccc.SignerCkbPrivateKey(client, this.config.escrowPlatformPrivateKey);
+    await signer.connect();
+    const signature = await signer.signMessageRaw(message);
+    return signature.startsWith("0x") ? signature : "0x" + signature;
+  }
+
   public async submitArbiterRefund(deal: DealDocument, platformSignature: string): Promise<string> {
     if (!isRecoverableSignature(platformSignature)) {
       throw conflict("invalid_signature_format", "Escrow signatures must be 65-byte recoverable secp256k1 signatures.");
