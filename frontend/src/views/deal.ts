@@ -594,8 +594,10 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       case "AWAITING_FUND":
         if (paymentSent) {
           nodes.push(banner("success", "Payment sent ✓", "Waiting for 6 CKB confirmations. The deal moves to Funded automatically."));
+        } else {
+          nodes.push(fundingCard());
         }
-        nodes.push(fundingCard(), networkCard());
+        nodes.push(networkCard());
         break;
       case "FUNDED":
         nodes.push(banner("success", "Funding confirmed ✓", "Escrow funded. Seller can now deliver; buyer can release when ready."));
@@ -618,7 +620,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         ]));
         break;
     }
-    if (deal.state !== "DRAFT" && deal.state !== "DISPUTED" && deal.state !== "REFUNDED") {
+    if (deal.state !== "DRAFT" && deal.state !== "AWAITING_FUND" && deal.state !== "DISPUTED" && deal.state !== "REFUNDED") {
       const proof = proofCard();
       if (proof) nodes.push(proof);
     }
@@ -749,10 +751,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         class: "seg",
         attrs: { type: "button", role: "tab", "aria-selected": String(tab === "chat") },
         on: { click: () => { tab = "chat"; paint(); } }
-      }, [
-        el("span", { text: "Chat" }),
-        messages.length > 0 ? el("span", { class: "tab-count", text: String(messages.length) }) : null
-      ])
+      }, [el("span", { text: "Chat" })])
     ]);
 
     const body = tab === "order" ? orderContent() : [chatContent()];
@@ -764,6 +763,36 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       ...(bar ? [bar] : [])
     );
   };
+
+  // Resume payment progress from the chain/backend so a returning user does not
+  // have to resend funds or lose the "payment sent" state.
+  if (deal.state === "AWAITING_FUND") {
+    void (async () => {
+      try {
+        const result = await api.checkFunding(id);
+        let changed = false;
+        if (result.txHash && result.txHash !== (paymentTxHash ?? fundingTxHash)) {
+          paymentTxHash = result.txHash;
+          fundingTxHash = result.txHash;
+          paymentSent = true;
+          acknowledgedFunding = true;
+          writePaymentState(true, result.txHash);
+          changed = true;
+        }
+        if (typeof result.confirmations === "number" && result.confirmations !== fundingConfirmations) {
+          fundingConfirmations = result.confirmations;
+          changed = true;
+        }
+        if (result.funded) {
+          await refresh();
+          return;
+        }
+        if (changed) paint();
+      } catch {
+        // ignore
+      }
+    })();
+  }
 
   paint();
 

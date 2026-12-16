@@ -332,7 +332,7 @@ export class ApiClient {
   }
 
   public async checkFunding(id: string): Promise<{ funded: boolean; confirmations?: number; txHash?: string }> {
-    return this.request<{ funded: boolean }>("POST", "/api/deals/" + encodeURIComponent(id) + "/check-funding");
+    return this.request<{ funded: boolean; confirmations?: number; txHash?: string }>("POST", "/api/deals/" + encodeURIComponent(id) + "/check-funding");
   }
 
   public async messages(id: string): Promise<Page<Message>> {

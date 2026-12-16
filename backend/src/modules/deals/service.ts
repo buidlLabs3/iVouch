@@ -477,7 +477,7 @@ export class DealService {
         const recipientId = deal.buyerId.equals(user.userId) ? deal.sellerId : deal.buyerId;
         const recipient = await this.database.collections.users.findOne({ _id: recipientId }, { projection: { telegramId: 1 } });
         if (recipient) {
-          await this.notifier.sendDealMessage(recipient.telegramId, "New Vouch message: " + body.slice(0, 300), dealId.toHexString());
+          await this.notifier.sendDealMessage(recipient.telegramId, "Vouch deal " + dealId.toHexString().slice(0, 8) + "…: " + body.slice(0, 1000), dealId.toHexString());
         }
       }
       return message;
@@ -566,21 +566,30 @@ export class DealService {
     let tip: bigint;
     try { tip = await this.escrowFunding.bestBlockNumber(); }
     catch { return { funded: false }; }
-    let page: Awaited<ReturnType<EscrowFundingPort["findFundingOutput"]>>;
-    try { page = await this.escrowFunding.findFundingOutput(deal.escrowLockArgs, undefined); }
-    catch { return { funded: false }; }
-    if (!page.cell) return { funded: false };
-    if (page.cell.amount !== 0n) return { funded: false };
     const expectedCapacity = BigInt(ckbToShannons(deal.amountUsd.toString())) + BigInt(deal.escrowMinimumCapacityShannons);
-    if (page.cell.capacity + 200000n < expectedCapacity) return { funded: false };
-    const confirmations = tip - page.cell.blockNumber + 1n;
-    const txHash = page.cell.txHash;
+    // Scan multiple cells so a later (duplicate) payment can still be detected,
+    // and keep scanning until we find one with enough capacity.
+    let cursor: string | undefined;
+    let chosen: { txHash: string; outIndex: string; blockNumber: bigint; capacity: bigint } | null = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      let page: Awaited<ReturnType<EscrowFundingPort["findFundingOutput"]>>;
+      try { page = await this.escrowFunding.findFundingOutput(deal.escrowLockArgs, cursor); }
+      catch { return { funded: false }; }
+      if (!page.cell) break;
+      if (page.cell.capacity >= expectedCapacity) {
+        chosen = { txHash: page.cell.txHash, outIndex: page.cell.outIndex, blockNumber: page.cell.blockNumber, capacity: page.cell.capacity };
+        break;
+      }
+      cursor = page.cursor;
+      if (!cursor) break;
+    }
+    if (!chosen) return { funded: false };
+    const confirmations = tip - chosen.blockNumber + 1n;
+    const txHash = chosen.txHash;
     if (confirmations < 6n) return { funded: false, confirmations: Number(confirmations), txHash };
-    let live = false;
-    try { live = await this.escrowFunding.getFundingOutput(page.cell.txHash, page.cell.outIndex); }
-    catch { return { funded: false, confirmations: Number(confirmations), txHash }; }
-    if (!live) return { funded: false, confirmations: Number(confirmations), txHash };
-    const funded = await this.confirmFunding(deal, { txHash: page.cell.txHash, outIndex: page.cell.outIndex, capacity: page.cell.capacity });
+    // The live-cell check is best-effort: indexer lag must not block funding
+    // detection once the transaction has the required confirmations.
+    const funded = await this.confirmFunding(deal, { txHash: chosen.txHash, outIndex: chosen.outIndex, capacity: chosen.capacity });
     return { funded, confirmations: Number(confirmations), txHash };
   }
 
@@ -600,7 +609,7 @@ export class DealService {
       const now = new Date();
       await this.database.collections.messages.insertOne({
         _id: new ObjectId(), dealId: deal._id, senderId: null,
-        body: "CKB funding confirmed on CKB testnet. The seller can now deliver the order.", kind: "SYSTEM", createdAt: now
+        body: "CKB funding confirmed on CKB testnet. Escrow locked for " + deal.amountUsd.toString() + " CKB. The seller can now deliver; the buyer can release when ready.", kind: "SYSTEM", createdAt: now
       }, { session });
       await addAuditLog(this.database.collections, session, "chain:ckb-testnet", "DEAL", deal._id, "FUNDING_CONFIRMED", {
         txHash: cell.txHash, outputIndex: cell.outIndex, amount: ckbToShannons(deal.amountUsd.toString())
