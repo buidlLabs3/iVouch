@@ -94,8 +94,8 @@ export const renderProfile = async (host: HTMLElement): Promise<void> => {
       el("div", { class: "grow" }, [el("span", { text: "Primary CKB wallet" }), el("small", { text: "Needed to buy or sell" })])
     ]),
     el("div", { class: "check-row" }, [
-      el("span", { class: "check-dot " + (user.fiberPubkey ? "check-ok" : "check-missing"), text: user.fiberPubkey ? "✓" : "!" }),
-      el("div", { class: "grow" }, [el("span", { text: "Fiber payout node key" }), el("small", { text: "Optional, for an arbiter release" })])
+      el("span", { class: "check-dot check-ok", text: "✓" }),
+      el("div", { class: "grow" }, [el("span", { text: "Payout mode" }), el("small", { text: user.fiberPubkey ? "External Fiber node (registered)" : "Vouch-managed: Vouch pays your CKB address directly" })])
     ])
   ]);
 
@@ -160,7 +160,7 @@ export const renderProfile = async (host: HTMLElement): Promise<void> => {
         walletsHost,
         el("div", { class: "row", attrs: { style: "gap: 8px; margin-top: 8px;" } }, [newWalletInput, addWalletBtn])
       ]),
-      field(fiber, "Fiber payout node public key", "Optional. Compressed key that issues your invoices, 0x02/03 + 64 hex."),
+      field(fiber, "External Fiber payout node public key", "Optional. Leave empty to use Vouch-managed payout (Vouch pays your CKB address directly). Paste a compressed key (0x02/03 + 64 hex) to receive payouts over your own Fiber node instead."),
       errors,
       save
     ]),

@@ -46,7 +46,10 @@ const stateLine = (deal: DealDetail, isBuyer: boolean): string => {
     case "FUNDED":
       return isBuyer ? "Funds locked · You (Buyer)" : "Funds locked · You (Seller)";
     case "RELEASED":
-      return deal.payoutConfirmedAt ? "Paid out · Seller settled over Fiber" : "Released · payout pending";
+      if (deal.payoutConfirmedAt) {
+        return deal.releaseDestination === "SELLER" ? "Paid out · paid directly to seller" : "Paid out · Seller settled over Fiber";
+      }
+      return "Released · payout pending";
     case "REFUNDED":
       return "Refunded · CKB returned to buyer";
     case "DISPUTED":
@@ -360,7 +363,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         el("span", { class: "deal-status-icon blue", html: icons.clock }),
         el("div", {}, [
           el("strong", { text: "Waiting for seller" }),
-          el("p", { class: "muted small", text: "Seller must submit a Fiber invoice" })
+          el("p", { class: "muted small", text: deal.seller.fiberPubkey ? "Seller must submit a Fiber invoice" : "Vouch will pay the seller's CKB address directly" })
         ])
       ]),
       el("details", { class: "deal-disclosure" }, [
@@ -375,10 +378,12 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
 
   const openReleaseSheet = async (): Promise<void> => {
     try {
-      const challenge = await api.releaseChallenge(deal.id, "platform");
-      const sheet = openSheet({ title: "Release escrow", subtitle: money(deal.amountUsd) + " CKB to " + (deal.seller.vouchName ?? deal.seller.firstName) + " over Fiber" });
+      const external = Boolean(deal.seller.fiberPubkey);
+      const mode = external ? "platform" : "seller";
+      const challenge = await api.releaseChallenge(deal.id, mode);
+      const sheet = openSheet({ title: "Release escrow", subtitle: money(deal.amountUsd) + " CKB to " + (deal.seller.vouchName ?? deal.seller.firstName) + (external ? " over Fiber" : " directly") });
       const buyer = signatureField("Buyer signature", "65-byte recoverable signature (0x + 130 hex)");
-      const coSigner = signatureField("Platform signature", "The platform co-signs the same challenge");
+      const coSigner = signatureField(external ? "Platform signature" : "Seller signature", external ? "The platform co-signs the same challenge" : "The seller co-signs the same challenge");
       const submit = el("button", { class: "btn btn-primary btn-block", text: "Submit release" });
       submit.addEventListener("click", () => {
         void (async () => {
@@ -389,10 +394,12 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           if (webAuthnSupported()) { try { await api.verifyPasskey(); } catch (e) { toast(messageOf(e), "error"); return; } }
           setBusy(submit, true, "Submitting…");
           try {
-            await api.release(deal.id, newIdempotencyKey("release"), {
-              buyerSignature: buyer.input.value.trim(),
-              platformSignature: coSigner.input.value.trim()
-            });
+            const sigs: { buyerSignature: string; platformSignature?: string; sellerSignature?: string } = {
+              buyerSignature: buyer.input.value.trim()
+            };
+            if (external) sigs.platformSignature = coSigner.input.value.trim();
+            else sigs.sellerSignature = coSigner.input.value.trim();
+            await api.release(deal.id, newIdempotencyKey("release"), sigs);
             haptic.success();
             sheet.close();
             toast("Release submitted — waiting for CKB confirmation", "success");
@@ -404,13 +411,17 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         })();
       });
       sheet.body.append(
-        banner("warn", "Irreversible once confirmed", "This releases the escrowed CKB to the platform, which then pays the seller over Fiber. You cannot undo a confirmed release."),
+        banner("warn", "Irreversible once confirmed", external
+          ? "This releases the escrowed CKB to the platform, which then pays the seller over Fiber. You cannot undo a confirmed release."
+          : "This releases the escrowed CKB directly to the seller's CKB address. You cannot undo a confirmed release."),
         el("p", { class: "muted small", text: "Sign this exact text in your CKB wallet. Vouch never asks for a private key." }),
         el("div", { class: "address", text: challenge.message }),
         el("button", { class: "btn btn-secondary btn-block", text: "Copy challenge", on: { click: () => void copy(challenge.message, "Challenge copied") } }),
         buyer.node,
         coSigner.node,
-        el("p", { class: "muted small", text: "The seller must have submitted a verified Fiber invoice first. Paste the platform signature here; never share a private key." }),
+        el("p", { class: "muted small", text: external
+          ? "The seller must have submitted a verified Fiber invoice first. Paste the platform signature here; never share a private key."
+          : "Get the seller's signature over this challenge. Paste it here; never share a private key." }),
         submit
       );
     } catch (error) {
@@ -449,6 +460,21 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   };
 
   const invoiceCardSeller = (): HTMLElement => {
+    if (!deal.seller.fiberPubkey) {
+      return el("section", { class: "card deal-card" }, [
+        el("div", { class: "deal-funded-confirmed" }, [
+          el("span", { class: "deal-icon-green", html: icons.check }),
+          el("span", { text: "Funding confirmed" })
+        ]),
+        el("div", { class: "deal-amount" }, [
+          document.createTextNode(amountRusd()),
+          el("span", { class: "deal-amount-unit", text: "RUSD" })
+        ]),
+        el("span", { class: "deal-pill", text: "Payout step" }),
+        el("div", { class: "deal-invoice-label", text: "Payout mode" }),
+        el("p", { class: "muted small", text: "Vouch-managed: Vouch will pay your CKB address directly when the buyer releases. No invoice needed." })
+      ]);
+    }
     const input = el("input", { class: "deal-input", attrs: { placeholder: "fibt1…", autocomplete: "off", spellcheck: "false" } });
     sellerInvoiceInput = input;
     if (deal.invoiceSubmitted) {
@@ -634,8 +660,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         el("span", { class: "chip " + (confirmed ? "chip-released" : "chip-awaiting_fund"), text: confirmed ? "Confirmed" : "Pending" })
       ]),
       el("p", { class: "muted small", text: confirmed
-        ? "Fiber reported Success. A verifiable receipt is available."
-        : "The release is confirmed on CKB. The platform is paying the seller's verified invoice over Fiber; this can retry." }),
+        ? (deal.releaseDestination === "SELLER" ? "Paid directly to the seller's CKB address. A verifiable receipt is available." : "Fiber reported Success. A verifiable receipt is available.")
+        : (deal.releaseDestination === "SELLER" ? "The release is confirmed on CKB. No Fiber payout is needed." : "The release is confirmed on CKB. The platform is paying the seller's verified invoice over Fiber; this can retry.") }),
       deal.payoutPaymentHash ? hashRow("Fiber payment", deal.payoutPaymentHash) : null
     ].filter(Boolean) as HTMLElement[]);
     if (deal.payoutAttempts > 0 && !confirmed) {
@@ -830,7 +856,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         el("button", { class: "btn btn-ghost btn-block deal-dispute-link", text: "Open a dispute", attrs: { type: "button" }, on: { click: () => void openDisputeSheet() } })
       ]);
     }
-    if (deal.state === "FUNDED" && isSeller && !deal.invoiceSubmitted) {
+    if (deal.state === "FUNDED" && isSeller && !deal.invoiceSubmitted && Boolean(deal.seller.fiberPubkey)) {
       const submit = el("button", { class: "btn btn-primary btn-block", text: "Verify & submit invoice", attrs: { type: "button" } });
       submit.addEventListener("click", () => {
         void (async () => {

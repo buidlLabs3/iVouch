@@ -278,13 +278,25 @@ export class DealService {
       await this.dropClaim(claim.id);
       throw conflict("cosignature_required", "Release requires the buyer and seller signatures, or a buyer and platform-verified release signature.");
     }
-    if (coSigner !== "platform") {
+    const seller = await this.database.collections.users.findOne({ _id: deal.sellerId });
+    const sellerUsesFiber = Boolean(seller?.fiberPubkey);
+    if (coSigner === "platform") {
+      if (!sellerUsesFiber) {
+        await this.dropClaim(claim.id);
+        throw conflict("external_fiber_required", "A platform release needs an external Fiber node. Sellers without a node use a direct release instead.");
+      }
+      if (!deal.payoutInvoice) {
+        await this.dropClaim(claim.id);
+        throw conflict("seller_invoice_required", "A platform release settles over Fiber, so the seller must submit a verified CKB Fiber invoice first.");
+      }
+    } else if (coSigner === "seller") {
+      if (sellerUsesFiber) {
+        await this.dropClaim(claim.id);
+        throw conflict("direct_release_not_allowed", "Sellers with an external Fiber node must release over Fiber. Clear the Fiber key to use a direct release.");
+      }
+    } else {
       await this.dropClaim(claim.id);
-      throw conflict("platform_release_required", "Vouch now releases every deal through the Fiber network, so only a buyer plus platform release is allowed.");
-    }
-    if (!deal.payoutInvoice) {
-      await this.dropClaim(claim.id);
-      throw conflict("seller_invoice_required", "A platform release settles over Fiber, so the seller must submit a verified CKB Fiber invoice first.");
+      throw conflict("cosignature_required", "Release needs a seller or platform co-signature.");
     }
     let txHash: string;
     try {
@@ -300,7 +312,7 @@ export class DealService {
         {
           $set: {
             releaseTxHash: txHash,
-            releaseDestination: "PLATFORM",
+            releaseDestination: coSigner === "seller" ? "SELLER" : "PLATFORM",
             updatedAt: new Date()
           }
         },
@@ -644,9 +656,25 @@ export class DealService {
       return true;
     });
     if (!committed) return false;
-    // Every release now routes through the Fiber network. The escrow moves to
-    // the platform lock, and the platform pays the seller's Fiber invoice.
-    await this.jobs.enqueuePayout(deal._id.toHexString());
+    if (deal.releaseDestination === "SELLER") {
+      // Direct release: the CKB already lands at the seller's address, so mark
+      // the payout as confirmed and issue the receipt without a Fiber payment.
+      await this.database.transaction(async (session) => {
+        const marked = await this.database.collections.deals.updateOne(
+          { _id: deal._id, state: "RELEASED", payoutConfirmedAt: null },
+          { $set: { payoutConfirmedAt: new Date(), updatedAt: new Date() } },
+          { session }
+        );
+        if (marked.modifiedCount === 1) {
+          await addAuditLog(this.database.collections, session, "chain:ckb-testnet", "DEAL", deal._id, "DIRECT_RELEASE_PAID", {});
+        }
+      });
+      try { await this.receipts.generate(deal._id); } catch { /* ignore */ }
+    } else {
+      // Platform release: the escrow moves to the platform lock, and the platform
+      // pays the seller's Fiber invoice.
+      await this.jobs.enqueuePayout(deal._id.toHexString());
+    }
     const [buyer, seller] = await Promise.all([
       this.database.collections.users.findOne({ _id: deal.buyerId }),
       this.database.collections.users.findOne({ _id: deal.sellerId })
