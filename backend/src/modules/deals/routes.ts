@@ -204,7 +204,7 @@ const serializeDeal = (deal: DealDocument): Record<string, unknown> => ({
   releaseDestination: deal.releaseDestination, refundTxHash: deal.refundTxHash, payoutPaymentHash: deal.payoutPaymentHash,
   payoutConfirmedAt: deal.payoutConfirmedAt, payoutAttempts: deal.payoutAttempts ?? 0,
   invoiceSubmitted: deal.payoutInvoice !== null,
-  sellerSignatureOnFile: deal.sellerReleaseSignature !== null,
+  sellerSignatureOnFile: Boolean(deal.sellerReleaseSignature),
   createdAt: deal.createdAt, updatedAt: deal.updatedAt
 });
 
