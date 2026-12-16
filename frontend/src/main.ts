@@ -51,6 +51,7 @@ const isTabRoute = (parts: string[]): boolean =>
 
 const topbar = (parts: string[]): HTMLElement => {
   const tab = isTabRoute(parts);
+  const isDeal = parts[0] === "deal";
   const title = tab ? "Vouch" : TITLES[parts[0] ?? ""] ?? "Vouch";
   return el("header", { class: "topbar" }, [
     tab
@@ -67,12 +68,21 @@ const topbar = (parts: string[]): HTMLElement => {
               window.history.length > 1 ? window.history.back() : navigate("/")
           }
         }),
-    tab ? null : el("h1", { class: "topbar-title", text: title, attrs: { id: "topbar-title" } }),
-    el("button", { class: "topbar-profile", attrs: { type: "button", "aria-label": "Profile" }, on: { click: () => navigate("/me") } }, [
-      session().user.photoUrl
-        ? el("img", { class: "topbar-profile-avatar", attrs: { src: session().user.photoUrl, alt: "Profile" } })
-        : el("span", { html: icons.person })
-    ])
+    tab
+      ? null
+      : isDeal
+        ? el("div", { class: "topbar-title-wrap" }, [
+            el("h1", { class: "topbar-title", text: title, attrs: { id: "topbar-title" } }),
+            el("span", { class: "topbar-subtitle", text: "", attrs: { id: "topbar-subtitle" } })
+          ])
+        : el("h1", { class: "topbar-title", text: title, attrs: { id: "topbar-title" } }),
+    isDeal
+      ? el("button", { class: "topbar-shield", html: icons.shield, attrs: { type: "button", "aria-label": "Verified" } })
+      : el("button", { class: "topbar-profile", attrs: { type: "button", "aria-label": "Profile" }, on: { click: () => navigate("/me") } }, [
+          session().user.photoUrl
+            ? el("img", { class: "topbar-profile-avatar", attrs: { src: session().user.photoUrl, alt: "Profile" } })
+            : el("span", { html: icons.person })
+        ])
   ]);
 };
 

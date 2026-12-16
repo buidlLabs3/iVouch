@@ -1,7 +1,7 @@
 import { newIdempotencyKey, type DealDetail, type DealState, type Message } from "../api.js";
 import {
   banner, button, copy, countdown, el, field, hashRow, money,
-  openSheet, setBusy, setHeaderTitle, stateChip, toast, toBaseUnits
+  openSheet, setBusy, setHeaderTitle, setHeaderSubtitle, stateChip, toast, toBaseUnits
 } from "../dom.js";
 import { icons } from "../icons.js";
 import { registerCleanup } from "../lifecycle.js";
@@ -14,10 +14,10 @@ import { haptic } from "../telegram.js";
 const CURRENT_STEP: Record<DealState, number> = {
   DRAFT: 0,
   AWAITING_FUND: 1,
-  FUNDED: 2,
+  FUNDED: 1,
   RELEASED: 3,
-  REFUNDED: 2,
-  DISPUTED: 2
+  REFUNDED: 1,
+  DISPUTED: 1
 };
 
 const STEPS = ["Created", "Funded", "Released", "Paid out"];
@@ -85,7 +85,6 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
 
   const isBuyer = deal.buyerId === user.id;
   const isSeller = deal.sellerId === user.id;
-  const counterparty = isBuyer ? deal.seller : deal.buyer;
   let tab: "order" | "chat" = "order";
   let draft = "";
   const paymentStorageKey = "vouch:pay-state:" + id;
@@ -109,6 +108,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   let fundingConfirmations: number | null = null;
   let fundingTxHash: string | null = null;
   let closed = false;
+  let sellerInvoiceInput: HTMLInputElement | null = null;
 
   const paymentKey = (): string => {
     const key = "vouch:pay:" + deal.id;
@@ -119,9 +119,21 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     return created;
   };
 
+  const hoursLeft = (): string => {
+    const delta = new Date(deal.timeoutAt).getTime() - Date.now();
+    const h = Math.max(0, Math.floor(delta / 3_600_000));
+    return h + "h";
+  };
+
+  const syncHeader = (): void => {
+    setHeaderTitle(deal.listing.title);
+    setHeaderSubtitle(isBuyer
+      ? "You (Buyer) · @" + (user.vouchName ?? user.firstName ?? "")
+      : "You (Seller) · " + hoursLeft() + " left");
+  };
+
   const refresh = async (): Promise<void> => {
     deal = await api.deal(id);
-    setHeaderTitle(deal.listing.title);
     if (deal.state === "FUNDED" || deal.state === "RELEASED" || deal.state === "REFUNDED") {
       paymentSent = false;
       paymentTxHash = null;
@@ -129,6 +141,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       fundingTxHash = null;
       writePaymentState(false, null);
     }
+    syncHeader();
     paint();
   };
 
@@ -151,7 +164,6 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       }
       setStoredPk(pk);
     }
-    // Every outgoing payment needs passkey confirmation.
     if (webAuthnSupported()) {
       try { await api.verifyPasskey(); }
       catch (error) { toast(messageOf(error), "error"); return; }
@@ -182,8 +194,6 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     }
     const priceShannons = BigInt(toBaseUnits(deal.amountUsd) ?? "0");
     const baseRequired = priceShannons + BigInt(deal.escrowMinimumCapacityShannons);
-    // Keep a small CKB buffer so the transaction fee is not taken out of the
-    // escrow cell (which would drop its capacity below what the chain scan expects).
     const required = baseRequired + 100000n;
     let balance: bigint;
     try {
@@ -313,44 +323,53 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     return el("section", { class: "card network-card" }, nodes.filter(Boolean) as HTMLElement[]);
   };
 
-  const invoiceCard = (): HTMLElement => {
-    if (deal.invoiceSubmitted) {
-      return el("section", { class: "card" }, [
-        el("div", { class: "card-title" }, [el("h2", { text: "Fiber invoice" }), el("span", { class: "chip chip-funded", text: "Verified" })]),
-        el("p", { class: "muted small", text: "Amount and payee key match this deal. The buyer can now release over Fiber." })
-      ]);
-    }
-    if (isSeller) {
-      const invoice = el("textarea", { attrs: { placeholder: "fibt1…", autocomplete: "off", spellcheck: "false" } });
-      const submit = el("button", { class: "btn btn-primary btn-block", text: "Verify and submit invoice" });
-      submit.addEventListener("click", () => {
-        void (async () => {
-          if (invoice.value.trim().length < 20) {
-            toast("Paste a complete Fiber invoice", "error");
-            return;
-          }
-          setBusy(submit, true, "Verifying…");
-          try {
-            await api.submitInvoice(deal.id, invoice.value.trim());
-            haptic.success();
-            toast("Invoice verified", "success");
-            await refresh();
-          } catch (error) {
-            setBusy(submit, false);
-            toast(messageOf(error), "error");
-          }
-        })();
-      });
-      return el("section", { class: "card stack" }, [
-        el("h2", { text: "Seller payout invoice" }),
-        el("p", { class: "muted small", text: "A verified Fiber invoice is required to get paid. Submit it before the buyer releases." }),
-        field(invoice, "Fiber invoice", "Starts with fibt on CKB testnet."),
-        submit
-      ]);
-    }
-    return el("section", { class: "card" }, [
-      el("h2", { text: "Seller payout details" }),
-      el("p", { class: "muted small", text: "The seller must submit a verified Fiber invoice before the buyer can release." })
+  const amountRusd = (): string => Number(deal.amountUsd).toFixed(2);
+
+  const proofRows = (): HTMLElement[] => {
+    const rows: HTMLElement[] = [];
+    if (deal.fundingTxHash) rows.push(hashRow("CKB funding", deal.fundingTxHash, explorer(deal.fundingTxHash)));
+    if (deal.releaseTxHash) rows.push(hashRow("CKB release", deal.releaseTxHash, explorer(deal.releaseTxHash)));
+    if (deal.payoutPaymentHash && deal.state !== "RELEASED") rows.push(hashRow("Fiber payment", deal.payoutPaymentHash));
+    return rows;
+  };
+
+  const fundedBuyerCard = (): HTMLElement => {
+    return el("section", { class: "card deal-card" }, [
+      el("div", { class: "deal-card-head" }, [
+        el("div", { class: "deal-status-green" }, [
+          el("span", { class: "deal-icon-green", html: icons.lock }),
+          el("span", { text: "Funds locked in escrow" })
+        ]),
+        el("span", { class: "deal-timer-badge" }, [
+          el("span", { html: icons.clock }),
+          el("span", { text: hoursLeft() + "h left" })
+        ])
+      ]),
+      el("div", { class: "deal-amount" }, [
+        document.createTextNode(amountRusd()),
+        el("span", { class: "deal-amount-unit", text: "RUSD" })
+      ]),
+      el("div", { class: "deal-status-box deal-status-box-green" }, [
+        el("span", { class: "deal-status-icon green", html: icons.check }),
+        el("div", {}, [
+          el("strong", { text: "Escrow funded" }),
+          el("p", { class: "muted small", text: "Locked on Fiber until you release" })
+        ])
+      ]),
+      el("div", { class: "deal-status-box deal-status-box-blue" }, [
+        el("span", { class: "deal-status-icon blue", html: icons.clock }),
+        el("div", {}, [
+          el("strong", { text: "Waiting for seller" }),
+          el("p", { class: "muted small", text: "Seller must submit a Fiber invoice" })
+        ])
+      ]),
+      el("details", { class: "deal-disclosure" }, [
+        el("summary", { class: "deal-disclosure-summary" }, [
+          el("span", { text: "Proof & payout details" }),
+          el("span", { class: "chevron", html: icons.chevron })
+        ]),
+        el("div", { class: "deal-disclosure-body" }, proofRows().length ? proofRows() : [el("p", { class: "muted small", text: "No proof yet." })])
+      ])
     ]);
   };
 
@@ -367,7 +386,6 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             toast("Both signatures must be 0x + 130 hex characters", "error");
             return;
           }
-          // Confirm identity with the passkey before releasing funds (when the device supports it).
           if (webAuthnSupported()) { try { await api.verifyPasskey(); } catch (e) { toast(messageOf(e), "error"); return; } }
           setBusy(submit, true, "Submitting…");
           try {
@@ -428,6 +446,68 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       field(reason, "Reason", "10–2000 characters"),
       submit
     );
+  };
+
+  const invoiceCardSeller = (): HTMLElement => {
+    const input = el("input", { class: "deal-input", attrs: { placeholder: "fibt1…", autocomplete: "off", spellcheck: "false" } });
+    sellerInvoiceInput = input;
+    if (deal.invoiceSubmitted) {
+      return el("section", { class: "card deal-card" }, [
+        el("div", { class: "deal-funded-confirmed" }, [
+          el("span", { class: "deal-icon-green", html: icons.check }),
+          el("span", { text: "Funding confirmed" })
+        ]),
+        el("div", { class: "deal-amount" }, [
+          document.createTextNode(amountRusd()),
+          el("span", { class: "deal-amount-unit", text: "RUSD" })
+        ]),
+        el("span", { class: "deal-pill", text: "Payout step" }),
+        el("div", { class: "deal-invoice-label", text: "Your Fiber payout invoice" }),
+        el("p", { class: "muted small", text: "Verified invoice on file. Buyer can release." })
+      ]);
+    }
+    return el("section", { class: "card deal-card" }, [
+      el("div", { class: "deal-funded-confirmed" }, [
+        el("span", { class: "deal-icon-green", html: icons.check }),
+        el("span", { text: "Funding confirmed" })
+      ]),
+      el("div", { class: "deal-amount-row" }, [
+        el("div", { class: "deal-amount" }, [
+          document.createTextNode(amountRusd()),
+          el("span", { class: "deal-amount-unit", text: "RUSD" })
+        ]),
+        el("span", { class: "deal-pill", text: "Payout step" })
+      ]),
+      el("div", { class: "deal-invoice-label", text: "Your Fiber payout invoice" }),
+      input,
+      el("p", { class: "muted small", text: "Starts with fibt1 on CKB testnet. Buyer releases after delivery." }),
+      el("div", { class: "divider" }),
+      el("details", { class: "deal-disclosure" }, [
+        el("summary", { class: "deal-disclosure-summary" }, [
+          el("span", { text: "Release & payout rules" }),
+          el("span", { class: "chevron", html: icons.chevron })
+        ]),
+        el("div", { class: "deal-disclosure-body" }, [
+          el("p", { text: "Submit a verified Fiber invoice before the buyer releases. Payment goes to your wallet over Fiber." })
+        ])
+      ])
+    ]);
+  };
+
+  const invoiceCard = (): HTMLElement => {
+    if (deal.invoiceSubmitted) {
+      return el("section", { class: "card" }, [
+        el("div", { class: "card-title" }, [el("h2", { text: "Fiber invoice" }), el("span", { class: "chip chip-funded", text: "Verified" })]),
+        el("p", { class: "muted small", text: "Amount and payee key match this deal. The buyer can now release over Fiber." })
+      ]);
+    }
+    if (isSeller) {
+      return invoiceCardSeller();
+    }
+    return el("section", { class: "card" }, [
+      el("h2", { text: "Seller payout details" }),
+      el("p", { class: "muted small", text: "The seller must submit a verified Fiber invoice before the buyer can release." })
+    ]);
   };
 
   const releaseCard = (): HTMLElement => {
@@ -567,19 +647,6 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     return card;
   };
 
-  const proofCard = (): HTMLElement | null => {
-    const rows: HTMLElement[] = [];
-    if (deal.fundingTxHash) rows.push(hashRow("CKB funding", deal.fundingTxHash, explorer(deal.fundingTxHash)));
-    if (deal.releaseTxHash) rows.push(hashRow("CKB release", deal.releaseTxHash, explorer(deal.releaseTxHash)));
-    // Fiber payment is shown in the payout card; only repeat it here if payout card is absent.
-    if (deal.payoutPaymentHash && deal.state !== "RELEASED") rows.push(hashRow("Fiber payment", deal.payoutPaymentHash));
-    if (rows.length === 0) return null;
-    return el("section", { class: "card" }, [
-      el("div", { class: "card-title" }, [el("h2", { text: "Proof" })]),
-      ...rows
-    ]);
-  };
-
   const orderContent = (): HTMLElement[] => {
     const nodes: HTMLElement[] = [];
     switch (deal.state) {
@@ -600,8 +667,11 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         nodes.push(networkCard());
         break;
       case "FUNDED":
-        nodes.push(banner("success", "Funding confirmed ✓", "Escrow funded. Seller can now deliver; buyer can release when ready."));
-        nodes.push(invoiceCard(), releaseCard());
+        if (isBuyer) {
+          nodes.push(fundedBuyerCard());
+        } else {
+          nodes.push(invoiceCardSeller());
+        }
         break;
       case "DISPUTED": {
         nodes.push(disputeCard());
@@ -620,8 +690,15 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         ]));
         break;
     }
-    if (deal.state !== "DRAFT" && deal.state !== "AWAITING_FUND" && deal.state !== "DISPUTED" && deal.state !== "REFUNDED") {
-      const proof = proofCard();
+    if (deal.state === "RELEASED") {
+      const proof = ((): HTMLElement | null => {
+        const rows = proofRows();
+        if (rows.length === 0) return null;
+        return el("section", { class: "card" }, [
+          el("div", { class: "card-title" }, [el("h2", { text: "Proof" })]),
+          ...rows
+        ]);
+      })();
       if (proof) nodes.push(proof);
     }
     return nodes;
@@ -631,10 +708,20 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     const list = el("div", { class: "chat" });
     for (const message of messages) {
       const mine = message.senderId === user.id;
-      list.append(el("div", {
-        class: "bubble " + (message.kind !== "TEXT" ? "bubble-system" : mine ? "bubble-mine" : "bubble-theirs"),
-        text: message.body
-      }));
+      const isSystem = message.kind !== "TEXT";
+      if (isSystem) {
+        const node = el("div", { class: "bubble bubble-system" }, []);
+        if (/escrow locked/i.test(message.body)) {
+          node.append(el("span", { class: "bubble-system-icon", html: icons.check }));
+        }
+        node.append(document.createTextNode(message.body));
+        list.append(node);
+      } else {
+        list.append(el("div", {
+          class: "bubble " + (mine ? "bubble-mine" : "bubble-theirs"),
+          text: message.body
+        }));
+      }
     }
     if (messages.length === 0) {
       list.append(el("p", { class: "muted small center", text: "No messages yet. Say hello or share delivery details." }));
@@ -675,8 +762,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     const quick = el("div", { class: "quick-replies" }, [
       "What's the delivery time?",
       "Invoice sent",
-      "Please confirm the address",
-      "Sending the CKB now"
+      "Please confirm"
     ].map((text) => el("button", {
       class: "quick",
       text,
@@ -738,6 +824,38 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       });
       return el("div", { class: "action-bar" }, [setup]);
     }
+    if (deal.state === "FUNDED" && isBuyer) {
+      return el("div", { class: "action-bar" }, [
+        el("button", { class: "btn btn-primary btn-block", text: "Review & release", attrs: { type: "button" }, on: { click: () => void openReleaseSheet() } }),
+        el("button", { class: "btn btn-ghost btn-block deal-dispute-link", text: "Open a dispute", attrs: { type: "button" }, on: { click: () => void openDisputeSheet() } })
+      ]);
+    }
+    if (deal.state === "FUNDED" && isSeller && !deal.invoiceSubmitted) {
+      const submit = el("button", { class: "btn btn-primary btn-block", text: "Verify & submit invoice", attrs: { type: "button" } });
+      submit.addEventListener("click", () => {
+        void (async () => {
+          const val = sellerInvoiceInput?.value.trim() ?? "";
+          if (val.length < 20) {
+            toast("Paste a complete Fiber invoice", "error");
+            return;
+          }
+          setBusy(submit, true, "Verifying…");
+          try {
+            await api.submitInvoice(deal.id, val);
+            haptic.success();
+            toast("Invoice verified", "success");
+            await refresh();
+          } catch (error) {
+            setBusy(submit, false);
+            toast(messageOf(error), "error");
+          }
+        })();
+      });
+      return el("div", { class: "action-bar" }, [
+        submit,
+        el("button", { class: "btn btn-ghost btn-block deal-dispute-link", text: "Open a dispute", attrs: { type: "button" }, on: { click: () => void openDisputeSheet() } })
+      ]);
+    }
     return null;
   };
 
@@ -758,16 +876,14 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
 
     const body = tab === "order" ? orderContent() : [chatContent()];
     const bar = actionBar();
-    host.replaceChildren(
+    host.replaceChildren(el("div", { class: "deal-view" }, [
       el("div", { class: "deal-progress" }, [progressBar(), stateRow()]),
       tabs,
       ...body,
       ...(bar ? [bar] : [])
-    );
+    ]));
   };
 
-  // Resume payment progress from the chain/backend so a returning user does not
-  // have to resend funds or lose the "payment sent" state.
   if (deal.state === "AWAITING_FUND") {
     void (async () => {
       try {
@@ -796,6 +912,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     })();
   }
 
+  syncHeader();
   paint();
 
   const timer = window.setInterval(() => {
@@ -827,6 +944,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
               fundingConfirmations = null;
               fundingTxHash = null;
               writePaymentState(false, null);
+              syncHeader();
               paint();
               return;
             }
@@ -843,6 +961,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             paymentTxHash = null;
             writePaymentState(false, null);
           }
+          syncHeader();
           paint();
           return;
         }

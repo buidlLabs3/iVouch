@@ -73,6 +73,11 @@ export const setHeaderTitle = (title: string): void => {
   if (node) node.textContent = title;
 };
 
+export const setHeaderSubtitle = (text: string): void => {
+  const node = document.getElementById("topbar-subtitle");
+  if (node) node.textContent = text;
+};
+
 export const toBaseUnits = (usd: string): string | null => {
   const match = /^(0|[1-9][0-9]*)(?:\.([0-9]{1,8}))?$/.exec(usd.trim());
   if (!match) return null;

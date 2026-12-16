@@ -45,5 +45,8 @@ export const icons = {
       '<path d="M12 9v4"/><path d="M12 17h.01"/>',
     15
   ),
-  chevron: svg('<path d="m6 9 6 6 6-6"/>', 15)
+  chevron: svg('<path d="m6 9 6 6 6-6"/>', 15),
+  shield: svg('<path d="M12 2 4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/>', 18),
+  lock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', 18),
+  clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>', 18)
 };
