@@ -105,16 +105,13 @@ await waitFor(async () => {
   return current.state === "FUNDED";
 }, requiredEnv.VOUCH_DEMO_WAIT_MINUTES, "The escrow funding transaction was not confirmed.");
 
-const challenge = await api("GET", "/api/deals/" + deal.id + "/release-challenge?mode=seller", challengeSchema, { token: buyer.accessToken, initData: buyer.initData });
-const [buyerSignature, sellerSignature] = await Promise.all([
-  buyerSigner.signMessageRaw(challenge.message),
-  sellerSigner.signMessageRaw(challenge.message)
-]);
+const challenge = await api("GET", "/api/deals/" + deal.id + "/release-challenge?mode=platform", challengeSchema, { token: buyer.accessToken, initData: buyer.initData });
+const buyerSignature = await buyerSigner.signMessageRaw(challenge.message);
 const release = await api("POST", "/api/deals/" + deal.id + "/release", releaseSchema, {
   token: buyer.accessToken,
   initData: buyer.initData,
   headers: { "idempotency-key": "demo-release-" + runTag },
-  body: { buyerSignature, sellerSignature }
+  body: { buyerSignature }
 });
 process.stdout.write("Release transaction submitted. Waiting for CKB confirmation...\n");
 

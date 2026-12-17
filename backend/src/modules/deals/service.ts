@@ -294,7 +294,7 @@ export class DealService {
     const expectedBuyerLock = lockArgsFromEscrow(deal.escrowLockArgs, 2);
     if (!signatureMatchesLockArgs(buyerChallenge, buyerSignature.trim(), expectedBuyerLock)) {
       await this.dropClaim(claim.id);
-      throw conflict("buyer_signature_key_mismatch", "Your signature does not match your CKB address. Use the private key for the CKB address on your Vouch profile.");
+      throw conflict("buyer_signature_key_mismatch", "Your signature does not match your CKB address. Sign with the private key for that CKB address; passkey login alone is not enough.");
     }
     // When the buyer does not supply a co-signature, infer the mode and let the
     // backend fill it in: the platform key signs for external sellers, and a
@@ -473,10 +473,13 @@ export class DealService {
       if (!signatures?.buyerSignature || !signatures.coSignerSignature || !signatures.coSigner) {
         throw conflict("cosignatures_required", "A dispute release requires the buyer signature and one co-signature.");
       }
-      if (signatures.coSigner === "platform" && !deal.payoutInvoice) {
+      if (signatures.coSigner !== "platform") {
+        throw conflict("direct_release_not_allowed", "All releases settle over Fiber.");
+      }
+      if (!deal.payoutInvoice) {
         throw conflict("seller_invoice_required", "A platform release settles over Fiber, so the seller must submit a verified payout invoice first.");
       }
-      txHash = await this.escrowTransactions.submitRelease(deal, signatures.buyerSignature, signatures.coSignerSignature, signatures.coSigner);
+      txHash = await this.escrowTransactions.submitRelease(deal, signatures.buyerSignature, signatures.coSignerSignature, "platform");
     } else {
       // The arbiter can return the money immediately: the contract accepts a
       // platform-signed refund without waiting for the timeout block.
@@ -500,7 +503,7 @@ export class DealService {
           $set: resolution === "RELEASE"
             ? {
                 releaseTxHash: txHash,
-                releaseDestination: signatures?.coSigner === "seller" ? "SELLER" : "PLATFORM",
+                releaseDestination: "PLATFORM",
                 updatedAt: new Date()
               }
             : { refundTxHash: txHash, updatedAt: new Date() }

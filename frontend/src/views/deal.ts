@@ -410,8 +410,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
 
   const openReleaseSheet = async (): Promise<void> => {
     try {
-      const external = Boolean(deal.seller.fiberPubkey);
-      const mode = external ? "platform" : "seller";
+      const external = true;
+      const mode = "platform";
       const challenge = await api.releaseChallenge(deal.id, mode);
       const sheet = openSheet({ title: "Release escrow", subtitle: money(deal.amountUsd) + " CKB to " + (deal.seller.vouchName ?? deal.seller.firstName) + (external ? " over Fiber" : " directly") });
       const submit = el("button", { class: "btn btn-primary btn-block", text: "Submit release" });
@@ -430,13 +430,17 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
               }
             }
             if (!pk) {
-              pk = await loadWalletKey(user.id);
-            }
-            if (!pk) {
               const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the release. It stays on this device and in your Telegram cloud.");
               if (!entered) { setBusy(submit, false); return; }
               pk = entered.trim();
               if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) { toast("Invalid private key", "error"); setBusy(submit, false); return; }
+              const derivedPasted = await deriveLockArgsFromPk(pk);
+              const expectedBuyerNow = (deal.buyerLockHash ?? "").toLowerCase();
+              if (derivedPasted && expectedBuyerNow && derivedPasted !== expectedBuyerNow) {
+                toast("That private key does not match your CKB address on this deal. Use the key for " + expectedBuyerNow + ".", "error");
+                setBusy(submit, false);
+                return;
+              }
               await setStoredPkAsync(pk);
             }
             let ccc: any;
@@ -531,14 +535,17 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
                 }
               }
               if (!pk) {
-                // Retry cloud fetch once in case the first attempt raced the WebApp init.
-                pk = await loadWalletKey(user.id);
-              }
-              if (!pk) {
                 const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the approval. It stays on this device and in your Telegram cloud.");
                 if (!entered) { setBusy(approve, false); return; }
                 pk = entered.trim();
                 if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) { toast("Invalid private key", "error"); setBusy(approve, false); return; }
+                const derivedPasted = await deriveLockArgsFromPk(pk);
+                const expectedSellerNow = (deal.sellerLockHash ?? "").toLowerCase();
+                if (derivedPasted && expectedSellerNow && derivedPasted !== expectedSellerNow) {
+                  toast("That private key does not match the seller CKB address on this deal.", "error");
+                  setBusy(approve, false);
+                  return;
+                }
                 await setStoredPkAsync(pk);
               }
               let ccc: any;

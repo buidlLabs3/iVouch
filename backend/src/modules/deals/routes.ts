@@ -118,12 +118,12 @@ export const registerDealRoutes = (app: FastifyInstance, service: DealService, r
     const dealId = toObjectId(params.dealId);
     if (!dealId) throw badRequest("invalid_id", "Deal id is invalid.");
     const key = readIdempotencyKey(request.headers["idempotency-key"]);
-    const coSigner = body.sellerSignature ? "seller" : body.platformSignature ? "platform" : null;
+    const coSigner = body.platformSignature ? "platform" : null;
     const txHash = await service.submitRelease(request.vouchUser!, dealId, key, body.buyerSignature,
-      body.sellerSignature ?? body.platformSignature ?? null, coSigner);
+      body.platformSignature ?? null, coSigner);
     return reply.code(202).send({
       dealId: dealId.toHexString(), state: "FUNDED", releaseTxHash: txHash,
-      releaseDestination: coSigner === "seller" ? "SELLER" : "PLATFORM", confirmationPending: true
+      releaseDestination: "PLATFORM", confirmationPending: true
     });
   });
 
@@ -180,8 +180,8 @@ export const registerDealRoutes = (app: FastifyInstance, service: DealService, r
     if (!dealId) throw badRequest("invalid_id", "Deal id is invalid.");
     const txHash = await service.resolveDispute(request.vouchUser!, dealId, body.resolution, {
       buyerSignature: body.buyerSignature,
-      coSignerSignature: body.sellerSignature ?? body.platformSignature ?? null,
-      coSigner: body.sellerSignature ? "seller" : body.platformSignature ? "platform" : undefined,
+      coSignerSignature: body.platformSignature ?? null,
+      coSigner: body.platformSignature ? "platform" : undefined,
       platformSignature: body.platformSignature
     });
     return reply.code(202).send({ dealId: dealId.toHexString(), resolution: body.resolution, transactionHash: txHash });

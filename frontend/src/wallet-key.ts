@@ -171,7 +171,14 @@ export const clearWalletKey = async (userId: string): Promise<void> => {
     try { sessionStorage.removeItem(key); } catch { /* ignore */ }
     try {
       const cs = (window as any).Telegram?.WebApp?.CloudStorage;
-      if (cs?.removeItem) cs.removeItem(key, () => { /* ignore */ });
+      if (cs?.removeItem) {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = (): void => { if (settled) return; settled = true; resolve(); };
+          try { cs.removeItem(key, () => finish()); } catch { finish(); return; }
+          window.setTimeout(finish, 2000);
+        });
+      }
     } catch { /* ignore */ }
   }
   try {
