@@ -417,7 +417,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             let pk = await loadWalletKey(user.id);
             if (pk) {
               const derived = await deriveLockArgsFromPk(pk);
-              if (derived && derived !== deal.buyerLockHash.toLowerCase()) {
+              const expectedBuyer = (deal.buyerLockHash ?? "").toLowerCase();
+              if (derived && expectedBuyer && derived !== expectedBuyer) {
                 toast("Stored wallet key does not match your CKB address. Paste the correct key.", "info");
                 pk = null;
               }
@@ -514,7 +515,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
               let pk = await loadWalletKey(user.id);
               if (pk) {
                 const derived = await deriveLockArgsFromPk(pk);
-                if (derived && derived !== deal.sellerLockHash.toLowerCase()) {
+                const expectedSeller = (deal.sellerLockHash ?? "").toLowerCase();
+                if (derived && expectedSeller && derived !== expectedSeller) {
                   toast("Stored wallet key does not match your CKB address. Paste the correct key.", "info");
                   pk = null;
                 }
