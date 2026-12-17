@@ -598,6 +598,10 @@ const boot = async (): Promise<void> => {
             clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
           };
           const result = await api.passkeyAuthVerify(challengeToken, json);
+          const tgUserId = telegram?.initDataUnsafe?.user?.id;
+          if (tgUserId && String(tgUserId) !== result.user.telegramId) {
+            throw new Error("This passkey belongs to a different Telegram account.");
+          }
           user = result.user;
           passkeyAuthed = true;
         }

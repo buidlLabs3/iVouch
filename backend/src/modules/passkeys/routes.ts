@@ -31,7 +31,17 @@ export const registerPasskeyRoutes = (
 
   app.post("/api/passkeys/auth/verify", async (request, reply) => {
     const body = authVerifySchema.parse(request.body);
-    const result = await service.authenticationVerify(body.challengeToken, body.response);
+    let telegramId: string | null = null;
+          try {
+        const header = request.headers["x-telegram-init-data"];
+        if (typeof header === "string" && header) {
+          const { validateTelegramInitData } = await import("../../security/telegram.js");
+          telegramId = validateTelegramInitData(header, appConfig.telegramBotToken).telegramId;
+        }
+      } catch {
+        telegramId = null;
+      }
+    const result = await service.authenticationVerify(body.challengeToken, body.response, telegramId);
     reply.setCookie("vouch_refresh", result.refreshToken, {
       httpOnly: true,
       secure: appConfig.cookieSecure,

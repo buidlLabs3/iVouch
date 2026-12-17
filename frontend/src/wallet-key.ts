@@ -1,6 +1,7 @@
 import { telegram } from "./telegram.js";
 
-const keysFor = (userId: string): string[] => ["vouch_pk_" + userId, "vouch_pk"];
+const keysFor = (userId: string): string[] => ["vouch_pk_" + userId];
+const legacyKeys = (): string[] => ["vouch_pk"];
 
 const idbOpen = (): Promise<IDBDatabase | null> => {
   return new Promise((resolve) => {
@@ -139,21 +140,53 @@ export const loadWalletKey = async (userId: string): Promise<string | null> => {
       }
     }
   } catch { /* ignore */ }
-  // Fallback: scan localStorage for any vouch_pk* key
+  // Legacy fallback: a single shared key from older builds. Migrate it to the
+  // user-specific key so it is not reused by another account on this device.
   try {
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith("vouch_pk")) {
-        const v = localStorage.getItem(k);
-        if (isValid(v)) {
-          for (const key of keysFor(userId)) { try { localStorage.setItem(key, v!); } catch { /* ignore */ } }
-          void cloudSet("vouch_pk", v!);
-          return v;
+    for (const key of legacyKeys()) {
+      let v: string | null = null;
+      try { v = localStorage.getItem(key); } catch { /* ignore */ }
+      if (!isValid(v)) {
+        try { v = sessionStorage.getItem(key); } catch { /* ignore */ }
+      }
+      if (isValid(v)) {
+        for (const k of keysFor(userId)) {
+          try { localStorage.setItem(k, v!); } catch { /* ignore */ }
+          try { sessionStorage.setItem(k, v!); } catch { /* ignore */ }
+          void cloudSet(k, v!);
         }
+        // Remove the shared legacy key to avoid cross-account reuse.
+        try { localStorage.removeItem(key); } catch { /* ignore */ }
+        try { sessionStorage.removeItem(key); } catch { /* ignore */ }
+        return v;
       }
     }
   } catch { /* ignore */ }
   return null;
+};
+
+export const clearWalletKey = async (userId: string): Promise<void> => {
+  for (const key of keysFor(userId)) {
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
+    try { sessionStorage.removeItem(key); } catch { /* ignore */ }
+    try {
+      const cs = (window as any).Telegram?.WebApp?.CloudStorage;
+      if (cs?.removeItem) cs.removeItem(key, () => { /* ignore */ });
+    } catch { /* ignore */ }
+  }
+  try {
+    const db = await idbOpen();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction("kv", "readwrite");
+          for (const key of keysFor(userId)) tx.objectStore("kv").delete(key);
+          tx.oncomplete = (): void => resolve();
+          tx.onerror = (): void => resolve();
+        } catch { resolve(); }
+      });
+    }
+  } catch { /* ignore */ }
 };
 
 export const loadWalletKeySync = (userId: string): string | null => {

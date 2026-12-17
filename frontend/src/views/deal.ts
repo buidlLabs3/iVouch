@@ -8,7 +8,7 @@ import { registerCleanup } from "../lifecycle.js";
 import { qrSvg } from "../qr.js";
 import { navigate } from "../router.js";
 import { session } from "../state.js";
-import { loadWalletKey, saveWalletKey } from "../wallet-key.js";
+import { clearWalletKey, loadWalletKey, saveWalletKey } from "../wallet-key.js";
 import { haptic } from "../telegram.js";
 
 const CURRENT_STEP: Record<DealState, number> = {
@@ -172,6 +172,14 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     if (paymentSent) {
       toast("Payment already sent. Waiting for CKB confirmation.", "info");
       return;
+    }
+    if (pk) {
+      const derived = await deriveLockArgsFromPk(pk);
+      const expectedBuyer = (deal.buyerLockHash ?? "").toLowerCase();
+      if (derived && expectedBuyer && derived !== expectedBuyer) {
+        await clearWalletKey(user.id);
+        pk = null;
+      }
     }
     if (!pk) {
       pk = await loadWalletKey(user.id);
@@ -423,7 +431,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
               const derived = await deriveLockArgsFromPk(pk);
               const expectedBuyer = (deal.buyerLockHash ?? "").toLowerCase();
               if (derived && expectedBuyer && derived !== expectedBuyer) {
-                toast("Stored wallet key does not match your CKB address. Paste the correct key.", "info");
+                await clearWalletKey(user.id);
                 pk = null;
               }
             }
@@ -524,7 +532,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
                 const derived = await deriveLockArgsFromPk(pk);
                 const expectedSeller = (deal.sellerLockHash ?? "").toLowerCase();
                 if (derived && expectedSeller && derived !== expectedSeller) {
-                  toast("Stored wallet key does not match your CKB address. Paste the correct key.", "info");
+                  await clearWalletKey(user.id);
                   pk = null;
                 }
               }

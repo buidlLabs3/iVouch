@@ -99,13 +99,16 @@ export class PasskeyService {
     return { options: opts, challengeToken };
   }
 
-  public async authenticationVerify(challengeToken: string, response: unknown): Promise<{ user: UserDocument; accessToken: string; refreshToken: string; refreshExpiresAt: Date }> {
+  public async authenticationVerify(challengeToken: string, response: unknown, telegramId?: string | null): Promise<{ user: UserDocument; accessToken: string; refreshToken: string; refreshExpiresAt: Date }> {
     const challenge = await this.redis.get(`vouch:pkauth:${challengeToken}`);
     if (!challenge) throw unauthorized("Passkey authentication challenge expired.");
     const resp = response as { id?: string };
     if (!resp?.id) throw unauthorized("Passkey response is missing a credential id.");
     const user = await this.db.collections.users.findOne({ passkeyCredentialId: resp.id });
     if (!user) throw unauthorized("No account is linked to this passkey.");
+    if (telegramId && user.telegramId !== telegramId) {
+      throw unauthorized("This passkey belongs to a different Telegram account.");
+    }
     const verification = await verifyAuthenticationResponse({
       response: response as any,
       expectedChallenge: challenge,
