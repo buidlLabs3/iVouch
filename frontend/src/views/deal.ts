@@ -64,6 +64,21 @@ const signatureField = (label: string, hint: string): { input: HTMLInputElement;
 
 const isSignature = (value: string): boolean => /^0x[0-9a-fA-F]{130}$/.test(value.trim());
 
+const deriveLockArgsFromPk = async (pk: string): Promise<string | null> => {
+  try {
+    // @ts-ignore - loaded from CDN at runtime
+    const mod: any = await import("https://esm.sh/@ckb-ccc/core@1.24.0");
+    const ccc = mod.ccc ?? mod.default?.ccc ?? mod.default;
+    const client = new ccc.ClientPublicTestnet({ url: "https://testnet.ckb.dev" });
+    const signer = new ccc.SignerCkbPrivateKey(client, pk);
+    const addr = await signer.getInternalAddress();
+    const parsed = await ccc.Address.fromString(addr, client);
+    return String(parsed.script.args).toLowerCase();
+  } catch {
+    return null;
+  }
+};
+
 export const renderDeal = async (host: HTMLElement, id: string): Promise<void> => {
   if (!/^[0-9a-f]{24}$/.test(id)) {
     host.replaceChildren(banner("error", "Deal unavailable", "The deal link is malformed."));
@@ -400,6 +415,13 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           setBusy(submit, true, "Signing…");
           try {
             let pk = await loadWalletKey(user.id);
+            if (pk) {
+              const derived = await deriveLockArgsFromPk(pk);
+              if (derived && derived !== deal.buyerLockHash.toLowerCase()) {
+                toast("Stored wallet key does not match your CKB address. Paste the correct key.", "info");
+                pk = null;
+              }
+            }
             if (!pk) {
               const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the release. It stays on this device.");
               if (!entered) { setBusy(submit, false); return; }
@@ -490,6 +512,13 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             try {
               const challenge = await api.releaseChallenge(deal.id, "seller");
               let pk = await loadWalletKey(user.id);
+              if (pk) {
+                const derived = await deriveLockArgsFromPk(pk);
+                if (derived && derived !== deal.sellerLockHash.toLowerCase()) {
+                  toast("Stored wallet key does not match your CKB address. Paste the correct key.", "info");
+                  pk = null;
+                }
+              }
               if (!pk) {
                 const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the approval. It stays on this device.");
                 if (!entered) { setBusy(approve, false); return; }

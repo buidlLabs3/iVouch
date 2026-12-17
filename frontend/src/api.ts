@@ -88,6 +88,8 @@ export interface Deal {
   payoutAttempts: number;
   invoiceSubmitted: boolean;
   sellerSignatureOnFile: boolean;
+  buyerLockHash: string;
+  sellerLockHash: string;
   createdAt: string;
   updatedAt: string;
 }

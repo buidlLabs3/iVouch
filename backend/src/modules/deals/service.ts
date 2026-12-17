@@ -7,6 +7,7 @@ import type { DealDocument, DisputeDocument, IdempotencyDocument, ListingDocumen
 import type { AuthenticatedUser, EscrowFundingPort, EscrowTransactionPort, JobPort, NotificationPort, PayoutPort, ReleaseMode } from "../../ports.js";
 import { addAuditLog } from "../auth/service.js";
 import { refundMessage, releaseMessage, scriptHash } from "../../security/escrow-message.js";
+import { lockArgsFromEscrow, signatureMatchesLockArgs } from "../../security/signature.js";
 import type { ReceiptService } from "../receipts/service.js";
 
 interface Cursor {
@@ -266,6 +267,11 @@ export class DealService {
     if (seller?.fiberPubkey) {
       throw conflict("external_fiber_node", "Sellers with an external Fiber node do not pre-approve; the buyer releases over Fiber.");
     }
+    const challenge = await this.releaseChallengeMessage(deal, "seller");
+    const expectedSellerLock = lockArgsFromEscrow(deal.escrowLockArgs, 22);
+    if (!signatureMatchesLockArgs(challenge, signature.trim(), expectedSellerLock)) {
+      throw conflict("signature_key_mismatch", "This signature does not match your CKB address. Use the private key for the CKB address on your Vouch profile.");
+    }
     await this.database.transaction(async (session) => {
       const updated = await this.database.collections.deals.updateOne(
         { _id: dealId, sellerId: user.userId, state: { $in: ["FUNDED", "DISPUTED"] } },
@@ -302,6 +308,13 @@ export class DealService {
     }
     const seller = await this.database.collections.users.findOne({ _id: deal.sellerId });
     const sellerUsesFiber = Boolean(seller?.fiberPubkey);
+    const buyerMode: ReleaseMode = sellerUsesFiber ? "platform" : "seller";
+    const buyerChallenge = await this.releaseChallengeMessage(deal, buyerMode);
+    const expectedBuyerLock = lockArgsFromEscrow(deal.escrowLockArgs, 2);
+    if (!signatureMatchesLockArgs(buyerChallenge, buyerSignature.trim(), expectedBuyerLock)) {
+      await this.dropClaim(claim.id);
+      throw conflict("buyer_signature_key_mismatch", "Your signature does not match your CKB address. Use the private key for the CKB address on your Vouch profile.");
+    }
     // When the buyer does not supply a co-signature, infer the mode and let the
     // backend fill it in: the platform key signs for external sellers, and a
     // pre-approved seller signature is used for Vouch-managed sellers.
@@ -320,14 +333,7 @@ export class DealService {
         await this.dropClaim(claim.id);
         throw conflict("platform_key_not_configured", "Automatic platform signing is not configured. Provide a platformSignature manually.");
       }
-      const typed = await this.escrowTransactions.fundingIsTyped(deal);
-      const challenge = releaseMessage({
-        mode: "platform",
-        dealId: deal._id.toHexString(),
-        lockArgs: deal.escrowLockArgs,
-        amountDataHex: typed ? rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals) : "0x",
-        typeHash: typed ? scriptHash(this.config.rusdTypeScript) : "0x" + "00".repeat(32)
-      });
+      const challenge = await this.releaseChallengeMessage(deal, "platform");
       try {
         resolvedSignature = await this.escrowTransactions.signPlatformMessage(challenge);
       } catch (error) {
@@ -339,6 +345,13 @@ export class DealService {
       if (!deal.sellerReleaseSignature) {
         await this.dropClaim(claim.id);
         throw conflict("seller_signature_required", "The seller has not approved the release yet. Ask the seller to approve it in Vouch.");
+      }
+      const sellerChallenge = await this.releaseChallengeMessage(deal, "seller");
+      const expectedSellerLock = lockArgsFromEscrow(deal.escrowLockArgs, 22);
+      if (!signatureMatchesLockArgs(sellerChallenge, deal.sellerReleaseSignature, expectedSellerLock)) {
+        await this.database.collections.deals.updateOne({ _id: dealId }, { $set: { sellerReleaseSignature: null, updatedAt: new Date() } });
+        await this.dropClaim(claim.id);
+        throw conflict("seller_approval_invalid", "The seller's release approval is no longer valid. Ask the seller to approve again.");
       }
       resolvedSignature = deal.sellerReleaseSignature;
     }
@@ -361,6 +374,11 @@ export class DealService {
       txHash = await this.escrowTransactions.submitRelease(deal, buyerSignature, coSignerSignature, coSigner);
     } catch (error) {
       await this.dropClaim(claim.id);
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("code 9") || message.includes("ERROR_SIGNATURE")) {
+        await this.database.collections.deals.updateOne({ _id: dealId }, { $set: { sellerReleaseSignature: null, updatedAt: new Date() } });
+        throw conflict("seller_approval_invalid", "The seller's release approval is no longer valid. Ask the seller to approve again.");
+      }
       throw error;
     }
     await this.database.collections.idempotency.updateOne({ _id: claim.id }, { $set: { response: { txHash } } });
@@ -392,7 +410,11 @@ export class DealService {
       state: { $in: ["FUNDED", "DISPUTED"] }
     }, { projection: { _id: 1, escrowLockArgs: 1, amountUsd: 1, fundingTxHash: 1, fundingOutputIndex: 1, fundingCapacity: 1 } });
     if (!deal) throw notFound("Funded deal");
-    const typed = await this.escrowTransactions.fundingIsTyped(deal);
+    return this.releaseChallengeMessage(deal, mode);
+  }
+
+  private async releaseChallengeMessage(deal: Pick<DealDocument, "_id" | "escrowLockArgs" | "amountUsd" | "fundingTxHash" | "fundingOutputIndex" | "fundingCapacity">, mode: ReleaseMode): Promise<string> {
+    const typed = await this.escrowTransactions.fundingIsTyped(deal as DealDocument);
     const amountDataHex = typed ? rusdAmountDataHex(deal.amountUsd.toString(), this.config.rusdDecimals) : "0x";
     const typeHash = typed ? scriptHash(this.config.rusdTypeScript) : "0x" + "00".repeat(32);
     return releaseMessage({

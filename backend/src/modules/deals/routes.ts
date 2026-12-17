@@ -17,6 +17,7 @@ import {
   resolveDisputeSchema
 } from "./schemas.js";
 import type { DealService } from "./service.js";
+import { lockArgsFromEscrow } from "../../security/signature.js";
 import type { ReceiptService } from "../receipts/service.js";
 import type { DealDocument, UserDocument } from "../../models.js";
 
@@ -205,6 +206,8 @@ const serializeDeal = (deal: DealDocument): Record<string, unknown> => ({
   payoutConfirmedAt: deal.payoutConfirmedAt, payoutAttempts: deal.payoutAttempts ?? 0,
   invoiceSubmitted: deal.payoutInvoice !== null,
   sellerSignatureOnFile: Boolean(deal.sellerReleaseSignature),
+  buyerLockHash: lockArgsFromEscrow(deal.escrowLockArgs, 2),
+  sellerLockHash: lockArgsFromEscrow(deal.escrowLockArgs, 22),
   createdAt: deal.createdAt, updatedAt: deal.updatedAt
 });
 
