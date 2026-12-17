@@ -6,7 +6,7 @@ import type { AuthenticatedUser } from "../../ports.js";
 import { validateTelegramInitData, type TelegramIdentity } from "../../security/telegram.js";
 import type { TokenService } from "../../security/tokens.js";
 import type { AppConfig } from "../../config.js";
-import { FiberLspClient } from "../../adapters/fiber-lsp.js";
+import { FiberRpcClient } from "../../adapters/fiber-rpc.js";
 
 export class AuthService {
   private readonly database: Database;
@@ -195,14 +195,14 @@ export class AuthService {
 
   private async ensureFiberIdentity(user: UserDocument): Promise<void> {
     if (user.fiberPubkey) return;
-    const lsp = new FiberLspClient(this.config);
-    const identity = await lsp.provisionUser(user.telegramId);
-    if (!identity) return;
+    const fiber = new FiberRpcClient(this.config);
+    const pubkey = await fiber.getNodePubkey();
+    if (!pubkey) return;
     await this.collections.users.updateOne(
       { _id: user._id },
-      { $set: { fiberPubkey: identity.pubkey, updatedAt: new Date() } }
+      { $set: { fiberPubkey: pubkey, updatedAt: new Date() } }
     );
-    user.fiberPubkey = identity.pubkey;
+    user.fiberPubkey = pubkey;
   }
 
   private toAuthUser(user: UserDocument): AuthenticatedUser {

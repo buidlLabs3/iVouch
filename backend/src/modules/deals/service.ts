@@ -2,7 +2,8 @@ import { Decimal128, ObjectId, type ClientSession } from "mongodb";
 import type { AppConfig } from "../../config.js";
 import type { Database } from "../../database.js";
 import { conflict, forbidden, notFound } from "../../errors.js";
-import { decimalString, ckbToShannons, rusdAmountDataHex, usdToRusd } from "../../format.js";
+import { decimalString, ckbToShannons, rusdAmountDataHex, rusdToHex, usdToRusd } from "../../format.js";
+import { FiberRpcClient } from "../../adapters/fiber-rpc.js";
 import type { DealDocument, DisputeDocument, IdempotencyDocument, ListingDocument, MessageDocument, UserDocument } from "../../models.js";
 import type { AuthenticatedUser, EscrowFundingPort, EscrowTransactionPort, JobPort, NotificationPort, PayoutPort, ReleaseMode } from "../../ports.js";
 import { addAuditLog } from "../auth/service.js";
@@ -680,6 +681,25 @@ export class DealService {
         this.database.collections.users.findOne({ _id: deal.buyerId }),
         this.database.collections.users.findOne({ _id: deal.sellerId })
       ]);
+      // Auto-generate the seller payout invoice on the platform Fiber node so
+      // every deal can settle over Fiber without manual invoice submission.
+      if (seller?.fiberPubkey) {
+        try {
+          const fiber = new FiberRpcClient(this.config);
+          const invoice = await fiber.createInvoice(
+            rusdToHex(ckbToShannons(deal.amountUsd.toString())),
+            "Vouch deal payout " + deal._id.toHexString()
+          );
+          if (invoice) {
+            await this.database.collections.deals.updateOne(
+              { _id: deal._id, payoutInvoice: null },
+              { $set: { payoutInvoice: invoice, updatedAt: new Date() } }
+            );
+          }
+        } catch {
+          // Invoice generation is best-effort; the seller can still submit one manually.
+        }
+      }
       if (buyer) await this.notifier.sendDealMessage(buyer.telegramId, "Escrow funding is confirmed.", deal._id.toHexString());
       if (seller) await this.notifier.sendDealMessage(seller.telegramId, "Escrow funding is confirmed. You can now deliver.", deal._id.toHexString());
     }

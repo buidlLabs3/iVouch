@@ -73,6 +73,33 @@ export class FiberRpcClient implements PayoutPort {
     return result.payment_hash;
   }
 
+  public async getNodePubkey(): Promise<string | null> {
+    try {
+      const result = await this.call("node_info", []);
+      const root = z.record(z.string(), z.unknown()).parse(result);
+      const pubkey = root["pubkey"];
+      return typeof pubkey === "string" ? pubkey : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async createInvoice(amountHex: string, description: string): Promise<string | null> {
+    try {
+      const result = await this.call("new_invoice", [{
+        amount: amountHex,
+        currency: "Fibt",
+        description,
+        expiry: "0x93a80"
+      }]);
+      const root = z.record(z.string(), z.unknown()).parse(result);
+      const address = root["invoice_address"];
+      return typeof address === "string" ? address : null;
+    } catch {
+      return null;
+    }
+  }
+
   public async ping(): Promise<void> {
     await this.call("node_info", []);
   }

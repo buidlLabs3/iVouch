@@ -31,7 +31,7 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32).default("local-vouch-jwt-secret-change-before-deployment-0123456789"),
   COOKIE_SECURE: z.stringbool().default(false),
   PLATFORM_ARBITER_TELEGRAM_ID: z.string().default(""),
-  FIBER_RPC_URL: z.string().url().default("http://127.0.0.1:8227"),
+  FIBER_RPC_URL: z.string().url().default("https://vouch-fiber.onrender.com"),
   FIBER_RPC_AUTH_TOKEN: z.string().default(""),
   FIBER_LSP_URL: z.string().url().optional().or(z.literal("")).default(""),
   FIBER_LSP_AUTH_TOKEN: z.string().default(""),
