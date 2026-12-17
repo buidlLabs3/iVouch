@@ -494,10 +494,19 @@ const runBrowserCeremony = async (api: ApiClient, params: { handoffId: string | 
       return;
     }
     if (!params.handoffId) throw new Error("Missing handoff id.");
+    // Prefer the credential stored for this account so the authenticator does not
+    // pick a stale credential left over from a previous (wiped) database.
+    let preferredCredentialId: string | null = null;
+    try {
+      const u: any = await api.me();
+      preferredCredentialId = u?.passkeyCredentialId ?? null;
+    } catch { /* ignore - fall back to discoverable */ }
     const { options, challengeToken } = await api.passkeyAuthOptions();
     const publicKey: any = { ...options };
     publicKey.challenge = b64urlToBuffer(options.challenge);
-    if (Array.isArray(options.allowCredentials)) {
+    if (preferredCredentialId) {
+      publicKey.allowCredentials = [{ type: "public-key", id: b64urlToBuffer(preferredCredentialId), transports: ["internal"] }];
+    } else if (Array.isArray(options.allowCredentials)) {
       publicKey.allowCredentials = options.allowCredentials.map((c: any) => ({ ...c, id: b64urlToBuffer(c.id) }));
     }
     const cred = (await navigator.credentials.get({ publicKey })) as any;

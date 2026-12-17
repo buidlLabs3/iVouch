@@ -61,7 +61,8 @@ export const registerPasskeyRoutes = (
         ckbAddress: result.user.ckbAddress,
         fiberPubkey: result.user.fiberPubkey,
         wallets: result.user.wallets ?? [],
-        hasPasskey: Boolean(result.user.passkeyCredentialId)
+        hasPasskey: Boolean(result.user.passkeyCredentialId),
+        passkeyCredentialId: result.user.passkeyCredentialId ?? null
       }
     };
   });

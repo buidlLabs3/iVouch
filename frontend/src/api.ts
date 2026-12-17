@@ -35,6 +35,7 @@ export interface User {
   ckbAddress: string | null;
   fiberPubkey: string | null;
   hasPasskey?: boolean;
+  passkeyCredentialId?: string | null;
   wallets: Wallet[];
   isArbiter?: boolean;
 }
@@ -264,9 +265,18 @@ export class ApiClient {
       throw new Error("Passkeys are not available in this browser. Open Vouch in Chrome/Safari.");
     }
     const { options, challengeToken } = await this.passkeyAuthOptions();
+    // Prefer the credential already linked to this account so the authenticator
+    // does not pick a stale credential left over from a previous database.
+    let preferredCredentialId: string | null = null;
+    try {
+      const u = await this.me();
+      preferredCredentialId = u?.passkeyCredentialId ?? null;
+    } catch { /* ignore */ }
     const publicKey: any = { ...options };
     publicKey.challenge = b64urlToBuffer(options.challenge);
-    if (Array.isArray(options.allowCredentials)) {
+    if (preferredCredentialId) {
+      publicKey.allowCredentials = [{ type: "public-key", id: b64urlToBuffer(preferredCredentialId), transports: ["internal"] }];
+    } else if (Array.isArray(options.allowCredentials)) {
       publicKey.allowCredentials = options.allowCredentials.map((c: any) => ({ ...c, id: b64urlToBuffer(c.id) }));
     }
     const cred = (await navigator.credentials.get({ publicKey })) as any;

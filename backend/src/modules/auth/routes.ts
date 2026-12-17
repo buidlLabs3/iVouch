@@ -64,6 +64,7 @@ export const registerAuthRoutes = (app: FastifyInstance, service: AuthService, a
       fiberPubkey: user.fiberPubkey,
       wallets: user.wallets ?? [],
       hasPasskey: Boolean(user.passkeyCredentialId),
+      passkeyCredentialId: user.passkeyCredentialId ?? null,
       isArbiter: appConfig.platformArbiterTelegramId !== null && user.telegramId === appConfig.platformArbiterTelegramId,
       createdAt: user.createdAt
     };

@@ -107,8 +107,17 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 600));
-    if (walletPrivateKey) {
-      void saveWalletKey(user.id, walletPrivateKey);
+    if (walletPrivateKey && walletAddress) {
+      try { await saveWalletKey(user.id, walletPrivateKey); } catch { /* ignore */ }
+      try {
+        await api.updateProfile({ ckbAddress: walletAddress, wallets: [{ type: "ckb", address: walletAddress, isDefault: true, label: "CKB" }] });
+      } catch {
+        // Retry once; the address can also be saved from the profile screen.
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await api.updateProfile({ ckbAddress: walletAddress, wallets: [{ type: "ckb", address: walletAddress, isDefault: true, label: "CKB" }] });
+        } catch { /* ignore */ }
+      }
     }
   }
 
@@ -165,7 +174,7 @@ export const renderOnboarding = async (host: HTMLElement, onDone: () => void): P
           }
         }
         if (walletPrivateKey) {
-          void saveWalletKey(user.id, walletPrivateKey);
+          try { await saveWalletKey(user.id, walletPrivateKey); } catch { /* ignore */ }
         }
         if (hasPasskey) {
           finish();
