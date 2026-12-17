@@ -430,7 +430,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
               }
             }
             if (!pk) {
-              const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the release. It stays on this device and in your Telegram cloud.");
+              const addrHint = session().user.ckbAddress ? " (for " + session().user.ckbAddress + ")" : "";
+              const entered = window.prompt("Paste your Vouch wallet private key (0x…)" + addrHint + " once to sign the release. It stays on this device and in your Telegram cloud.");
               if (!entered) { setBusy(submit, false); return; }
               pk = entered.trim();
               if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) { toast("Invalid private key", "error"); setBusy(submit, false); return; }
