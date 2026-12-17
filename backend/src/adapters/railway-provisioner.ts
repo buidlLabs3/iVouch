@@ -6,7 +6,7 @@ export interface ProvisionedFiberNode {
 }
 
 const RAILWAY_GRAPHQL = "https://backboard.railway.com/graphql/v2";
-const FIBER_IMAGE = "nervos/fiber:0.9.1";
+const FIBER_IMAGE = "griffsys254/vouch-fiber:latest";
 
 const gql = async (token: string, query: string, variables: Record<string, unknown>): Promise<any> => {
   const response = await fetch(RAILWAY_GRAPHQL, {
@@ -57,6 +57,16 @@ export class RailwayProvisioner {
     const environmentId = envNode.id as string;
 
     const serviceName = "vouch-fiber-" + userId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12).toLowerCase();
+
+    // Remove any stale service with the same name so provisioning is idempotent
+    // and always uses the current Fiber image.
+    const existingServices = await gql(token, "query Project($id: String!) { project(id: $id) { services { edges { node { id name } } } } }", { id: projectId });
+    const stale = (existingServices?.project?.services?.edges ?? [])
+      .map((edge: any) => edge.node)
+      .find((node: any) => node?.name === serviceName);
+    if (stale?.id) {
+      await gql(token, "mutation ServiceDelete($id: String!) { serviceDelete(id: $id) }", { id: stale.id });
+    }
 
     // Create the service from the Fiber Docker image.
     const createData = await gql(token, "mutation ServiceCreate($input: ServiceCreateInput!) { serviceCreate(input: $input) { id name } }", {
