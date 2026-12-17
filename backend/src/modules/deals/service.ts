@@ -710,6 +710,30 @@ export class DealService {
     return updated;
   }
 
+  public async listFiberPayments(): Promise<import("../../adapters/fiber-rpc.js").FiberPaymentRecord[]> {
+    const fiber = new FiberRpcClient(this.config, this.config.fiberRpcUrl, this.config.fiberRpcAuthToken);
+    return fiber.listPayments(undefined, 50);
+  }
+
+  public async retryPayout(user: AuthenticatedUser, dealId: ObjectId): Promise<void> {
+    const deal = await this.database.collections.deals.findOne({ _id: dealId });
+    if (!deal) throw notFound("Deal");
+    const isParticipant = deal.buyerId.equals(user.userId) || deal.sellerId.equals(user.userId);
+    const isArbiter = this.config.platformArbiterTelegramId !== null && user.telegramId === this.config.platformArbiterTelegramId;
+    if (!isParticipant && !isArbiter) throw forbidden("You cannot retry this payout.");
+    if (deal.state !== "RELEASED") throw conflict("invalid_deal_state", "Payout retry requires a released deal.");
+    if (!deal.payoutInvoice) throw conflict("seller_invoice_required", "The seller must submit a verified Fiber invoice first.");
+    await this.database.transaction(async (session) => {
+      await this.database.collections.deals.updateOne(
+        { _id: dealId },
+        { $set: { payoutAttempts: 0, payoutFailureReason: null, updatedAt: new Date() } },
+        { session }
+      );
+      await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "FIBER_PAYOUT_RETRY_REQUESTED", {});
+    });
+    await this.jobs.enqueuePayout(dealId.toHexString());
+  }
+
   public async confirmRelease(deal: DealDocument): Promise<boolean> {
     const now = new Date();
     const committed = await this.database.transaction(async (session) => {

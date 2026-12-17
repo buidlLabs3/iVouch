@@ -31,9 +31,32 @@ const sendPaymentSchema = z.object({
   status: z.string()
 }).passthrough();
 
+const listPaymentSchema = z.object({
+  payment_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+  status: z.enum(["Created", "Inflight", "InFlight", "Success", "Failed", "Cancelled"]),
+  created_at: z.union([z.string(), z.number()]).optional(),
+  last_updated_at: z.union([z.string(), z.number()]).optional(),
+  failed_error: z.string().nullable().optional(),
+  fee: z.union([z.string(), z.number()]).optional()
+}).passthrough();
+
+const listPaymentsResultSchema = z.object({
+  payments: z.array(listPaymentSchema).default([]),
+  last_cursor: z.string().nullable().optional()
+}).passthrough();
+
 export interface FiberPaymentStatus {
   paymentHash: string;
   status: "Created" | "InFlight" | "Success" | "Failed" | "Cancelled";
+}
+
+export interface FiberPaymentRecord {
+  paymentHash: string;
+  status: "Created" | "InFlight" | "Success" | "Failed" | "Cancelled";
+  createdAt: number | null;
+  lastUpdatedAt: number | null;
+  failedError: string | null;
+  fee: string | null;
 }
 
 export class FiberRpcClient implements PayoutPort {
@@ -107,6 +130,24 @@ export class FiberRpcClient implements PayoutPort {
   public async getPayment(paymentHash: string): Promise<FiberPaymentStatus> {
     const result = paymentSchema.parse(await this.call("get_payment", [{ payment_hash: paymentHash }]));
     return { paymentHash: result.payment_hash, status: result.status === "Inflight" ? "InFlight" : result.status };
+  }
+
+  public async listPayments(status?: string, limit = 50): Promise<FiberPaymentRecord[]> {
+    try {
+      const params: Record<string, unknown> = { limit: String(limit) };
+      if (status) params.status = status;
+      const result = listPaymentsResultSchema.parse(await this.call("list_payments", [params]));
+      return result.payments.map((payment) => ({
+        paymentHash: payment.payment_hash,
+        status: payment.status === "Inflight" ? "InFlight" : payment.status,
+        createdAt: typeof payment.created_at === "number" ? payment.created_at : (payment.created_at ? Number(payment.created_at) : null),
+        lastUpdatedAt: typeof payment.last_updated_at === "number" ? payment.last_updated_at : (payment.last_updated_at ? Number(payment.last_updated_at) : null),
+        failedError: payment.failed_error ?? null,
+        fee: payment.fee !== undefined && payment.fee !== null ? String(payment.fee) : null
+      }));
+    } catch {
+      return [];
+    }
   }
 
   private async call(method: string, params: unknown[]): Promise<unknown> {

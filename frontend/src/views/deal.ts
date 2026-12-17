@@ -86,6 +86,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   }
   const { api, user } = session();
   let deal: DealDetail;
+  let fiberPayments: any[] = [];
   try {
     deal = await api.deal(id);
   } catch (error) {
@@ -100,6 +101,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   } catch {
     messages = [];
   }
+  try { fiberPayments = await api.fiberPayments(); } catch { fiberPayments = []; }
 
   const isBuyer = deal.buyerId === user.id;
   const isSeller = deal.sellerId === user.id;
@@ -152,6 +154,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
 
   const refresh = async (): Promise<void> => {
     deal = await api.deal(id);
+    try { fiberPayments = await api.fiberPayments(); } catch { fiberPayments = []; }
     if (deal.state === "FUNDED" || deal.state === "RELEASED" || deal.state === "REFUNDED") {
       paymentSent = false;
       paymentTxHash = null;
@@ -782,9 +785,41 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     if (deal.payoutAttempts > 0 && !confirmed) {
       card.append(banner("warn", "Retrying payout", "Attempt " + deal.payoutAttempts + ". If the automatic budget runs out, an operator reviews it."));
     }
+    if (!confirmed) {
+      const retry = el("button", { class: "btn btn-secondary btn-block", text: "Retry Fiber payout" });
+      retry.addEventListener("click", () => {
+        void (async () => {
+          setBusy(retry, true, "Retrying…");
+          try {
+            await api.retryPayout(deal.id);
+            toast("Payout retry enqueued", "success");
+            await refresh();
+          } catch (error) {
+            setBusy(retry, false);
+            toast(messageOf(error), "error");
+          }
+        })();
+      });
+      card.append(retry);
+    }
     if (confirmed) {
       card.append(button("View receipt", () => navigate("/receipt/" + deal.id), "primary"));
     }
+    // Fiber network transaction history
+    const history = el("div", { class: "stack" }, []);
+    history.append(el("h3", { class: "muted small", text: "Fiber network transaction history" }));
+    if (fiberPayments.length === 0) {
+      history.append(el("p", { class: "muted small", text: "No Fiber payments recorded on the hub node yet." }));
+    } else {
+      for (const p of fiberPayments) {
+        const row = el("div", { class: "kv" }, [
+          el("span", { class: "k mono small", text: String(p.paymentHash).slice(0, 12) + "…" }),
+          el("span", { class: "v", text: String(p.status) + (p.failedError ? " · " + p.failedError : "") })
+        ]);
+        history.append(row);
+      }
+    }
+    card.append(history);
     return card;
   };
 

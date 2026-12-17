@@ -112,6 +112,18 @@ export const registerDealRoutes = (app: FastifyInstance, service: DealService, r
     return reply.code(204).send();
   });
 
+  app.post("/api/deals/:dealId/retry-payout", { preHandler: requireUser }, async (request, reply) => {
+    const params = dealParamsSchema.parse(request.params);
+    const dealId = toObjectId(params.dealId);
+    if (!dealId) throw badRequest("invalid_id", "Deal id is invalid.");
+    await service.retryPayout(request.vouchUser!, dealId);
+    return reply.code(202).send({ dealId: dealId.toHexString(), status: "retry_enqueued" });
+  });
+
+  app.get("/api/fiber/payments", { preHandler: requireUser }, async () => {
+    return { items: await service.listFiberPayments() };
+  });
+
   app.post("/api/deals/:dealId/release", { preHandler: requireUser }, async (request, reply) => {
     const params = dealParamsSchema.parse(request.params);
     const body = releaseSchema.parse(request.body);

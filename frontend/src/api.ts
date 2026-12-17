@@ -123,6 +123,15 @@ export interface Receipt {
   htmlPath: string;
 }
 
+export interface FiberPayment {
+  paymentHash: string;
+  status: "Created" | "InFlight" | "Success" | "Failed" | "Cancelled";
+  createdAt: number | null;
+  lastUpdatedAt: number | null;
+  failedError: string | null;
+  fee: string | null;
+}
+
 export interface FundingInstructions {
   dealId: string;
   state: DealState;
@@ -401,6 +410,15 @@ export class ApiClient {
 
   public async receiptForDeal(id: string): Promise<Receipt> {
     return this.request<Receipt>("GET", "/api/deals/" + encodeURIComponent(id) + "/receipt");
+  }
+
+  public async retryPayout(id: string): Promise<void> {
+    await this.request<void>("POST", "/api/deals/" + encodeURIComponent(id) + "/retry-payout");
+  }
+
+  public async fiberPayments(): Promise<FiberPayment[]> {
+    const result = await this.request<{ items: FiberPayment[] }>("GET", "/api/fiber/payments");
+    return result.items ?? [];
   }
 
   public async shareReceipt(receiptId: string): Promise<{ url: string; expiresAt: string }> {
