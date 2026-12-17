@@ -176,7 +176,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     if (pk) {
       const derived = await deriveLockArgsFromPk(pk);
       const expectedBuyer = (deal.buyerLockHash ?? "").toLowerCase();
-      if (derived && expectedBuyer && derived !== expectedBuyer) {
+      if (!derived || (expectedBuyer && derived !== expectedBuyer)) {
         await clearWalletKey(user.id);
         pk = null;
       }
@@ -424,7 +424,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             if (pk) {
               const derived = await deriveLockArgsFromPk(pk);
               const expectedBuyer = (deal.buyerLockHash ?? "").toLowerCase();
-              if (derived && expectedBuyer && derived !== expectedBuyer) {
+              if (!derived || (expectedBuyer && derived !== expectedBuyer)) {
                 await clearWalletKey(user.id);
                 pk = null;
               }
@@ -461,7 +461,11 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
             await refresh();
           } catch (error) {
             setBusy(submit, false);
-            toast(messageOf(error), "error");
+            const msg = messageOf(error);
+            if (/does not match your CKB address/i.test(msg)) {
+              await clearWalletKey(user.id);
+            }
+            toast(msg, "error");
           }
         })();
       });
@@ -529,7 +533,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
               if (pk) {
                 const derived = await deriveLockArgsFromPk(pk);
                 const expectedSeller = (deal.sellerLockHash ?? "").toLowerCase();
-                if (derived && expectedSeller && derived !== expectedSeller) {
+                if (!derived || (expectedSeller && derived !== expectedSeller)) {
                   await clearWalletKey(user.id);
                   pk = null;
                 }
