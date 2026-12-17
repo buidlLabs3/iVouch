@@ -20,27 +20,42 @@ const idbOpen = (): Promise<IDBDatabase | null> => {
 
 const cloudGet = (key: string): Promise<string | null> => {
   return new Promise((resolve) => {
-    const cs = telegram?.CloudStorage;
+    const cs = (window as any).Telegram?.WebApp?.CloudStorage;
     if (!cs) { resolve(null); return; }
+    let settled = false;
+    const finish = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
     try {
-      cs.getItem(key, (err, value) => {
-        if (err || !value) resolve(null);
-        else resolve(value);
+      cs.getItem(key, (err: string | null, value?: string) => {
+        if (err || !value) finish(null);
+        else finish(value);
       });
+      // Guard against callbacks that never fire.
+      window.setTimeout(() => finish(null), 4000);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 };
 
 const cloudSet = (key: string, value: string): Promise<void> => {
   return new Promise((resolve) => {
-    const cs = telegram?.CloudStorage;
+    const cs = (window as any).Telegram?.WebApp?.CloudStorage;
     if (!cs) { resolve(); return; }
-    try {
-      cs.setItem(key, value, () => resolve());
-    } catch {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
       resolve();
+    };
+    try {
+      cs.setItem(key, value, () => finish());
+      window.setTimeout(finish, 4000);
+    } catch {
+      finish();
     }
   });
 };
@@ -51,7 +66,7 @@ export const saveWalletKey = async (userId: string, pk: string): Promise<void> =
   for (const key of keysFor(userId)) {
     try { localStorage.setItem(key, pk); } catch { /* ignore */ }
     try { sessionStorage.setItem(key, pk); } catch { /* ignore */ }
-    void cloudSet(key, pk);
+    await cloudSet(key, pk);
   }
   try {
     const db = await idbOpen();
@@ -89,17 +104,20 @@ export const loadWalletKey = async (userId: string): Promise<string | null> => {
       return v;
     }
   }
-  // CloudStorage
-  for (const key of keysFor(userId)) {
-    const v = await cloudGet(key);
-    if (isValid(v)) {
-      for (const k of keysFor(userId)) {
-        try { localStorage.setItem(k, v!); } catch { /* ignore */ }
-        try { sessionStorage.setItem(k, v!); } catch { /* ignore */ }
-        void cloudSet(k, v!);
+  // CloudStorage (retry a few times; Telegram injects the WebApp lazily)
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (const key of keysFor(userId)) {
+      const v = await cloudGet(key);
+      if (isValid(v)) {
+        for (const k of keysFor(userId)) {
+          try { localStorage.setItem(k, v!); } catch { /* ignore */ }
+          try { sessionStorage.setItem(k, v!); } catch { /* ignore */ }
+          void cloudSet(k, v!);
+        }
+        return v;
       }
-      return v;
     }
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 300));
   }
   // IndexedDB
   try {

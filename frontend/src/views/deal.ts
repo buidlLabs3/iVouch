@@ -164,6 +164,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
   };
 
   const setStoredPk = (pk: string): void => { void saveWalletKey(user.id, pk); };
+  const setStoredPkAsync = async (pk: string): Promise<void> => { await saveWalletKey(user.id, pk); };
   const getStoredPkAsync = (): Promise<string | null> => loadWalletKey(user.id);
 
   const autoFund = async (): Promise<void> => {
@@ -173,6 +174,9 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
       return;
     }
     if (!pk) {
+      pk = await loadWalletKey(user.id);
+    }
+    if (!pk) {
       const entered = window.prompt("Paste your Vouch wallet private key (0x…) once. It stays on this device and auto-pays next time.");
       if (!entered) return;
       pk = entered.trim();
@@ -180,7 +184,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         toast("Invalid private key", "error");
         return;
       }
-      setStoredPk(pk);
+      await setStoredPkAsync(pk);
     }
     if (webAuthnSupported()) {
       try { await api.verifyPasskey(); }
@@ -424,11 +428,14 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
               }
             }
             if (!pk) {
-              const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the release. It stays on this device.");
+              pk = await loadWalletKey(user.id);
+            }
+            if (!pk) {
+              const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the release. It stays on this device and in your Telegram cloud.");
               if (!entered) { setBusy(submit, false); return; }
               pk = entered.trim();
               if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) { toast("Invalid private key", "error"); setBusy(submit, false); return; }
-              setStoredPk(pk);
+              await setStoredPkAsync(pk);
             }
             let ccc: any;
             try {
@@ -522,11 +529,15 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
                 }
               }
               if (!pk) {
-                const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the approval. It stays on this device.");
+                // Retry cloud fetch once in case the first attempt raced the WebApp init.
+                pk = await loadWalletKey(user.id);
+              }
+              if (!pk) {
+                const entered = window.prompt("Paste your Vouch wallet private key (0x…) once to sign the approval. It stays on this device and in your Telegram cloud.");
                 if (!entered) { setBusy(approve, false); return; }
                 pk = entered.trim();
                 if (!/^0x[0-9a-fA-F]{64}$/.test(pk)) { toast("Invalid private key", "error"); setBusy(approve, false); return; }
-                setStoredPk(pk);
+                await setStoredPkAsync(pk);
               }
               let ccc: any;
               try {
