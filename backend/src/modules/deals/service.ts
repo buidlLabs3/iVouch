@@ -256,33 +256,9 @@ export class DealService {
   }
 
   public async approveRelease(user: AuthenticatedUser, dealId: ObjectId, signature: string): Promise<void> {
-    if (!/^0x[0-9a-fA-F]{130}$/.test(signature.trim())) {
-      throw conflict("invalid_signature_format", "The seller signature must be 0x + 130 hex characters.");
-    }
-    const deal = await this.database.collections.deals.findOne({ _id: dealId, sellerId: user.userId, state: { $in: ["FUNDED", "DISPUTED"] } });
-    if (!deal) {
-      throw notFound("Funded deal");
-    }
-    const seller = await this.database.collections.users.findOne({ _id: user.userId });
-    if (seller?.fiberPubkey) {
-      throw conflict("external_fiber_node", "Sellers with an external Fiber node do not pre-approve; the buyer releases over Fiber.");
-    }
-    const challenge = await this.releaseChallengeMessage(deal, "seller");
-    const expectedSellerLock = lockArgsFromEscrow(deal.escrowLockArgs, 22);
-    if (!signatureMatchesLockArgs(challenge, signature.trim(), expectedSellerLock)) {
-      throw conflict("signature_key_mismatch", "This signature does not match your CKB address. Use the private key for the CKB address on your Vouch profile.");
-    }
-    await this.database.transaction(async (session) => {
-      const updated = await this.database.collections.deals.updateOne(
-        { _id: dealId, sellerId: user.userId, state: { $in: ["FUNDED", "DISPUTED"] } },
-        { $set: { sellerReleaseSignature: signature.trim(), updatedAt: new Date() } },
-        { session }
-      );
-      if (updated.matchedCount !== 1) {
-        throw conflict("deal_state_changed", "The deal changed while the approval was being saved.");
-      }
-      await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "SELLER_RELEASE_APPROVED", { signature: signature.trim().slice(0, 12) + "…" });
-    });
+    // Direct (seller-signed) releases are no longer supported: every payout
+    // must settle over Fiber. Keep the endpoint for compatibility but reject.
+    throw conflict("direct_release_disabled", "Direct releases are disabled. All payouts settle over Fiber.");
   }
 
   public async submitRelease(user: AuthenticatedUser, dealId: ObjectId, key: string, buyerSignature: string, coSignerSignature: string | null, coSigner: ReleaseMode | null): Promise<string> {
@@ -307,8 +283,12 @@ export class DealService {
       throw notFound("Funded deal");
     }
     const seller = await this.database.collections.users.findOne({ _id: deal.sellerId });
-    const sellerUsesFiber = Boolean(seller?.fiberPubkey);
-    const buyerMode: ReleaseMode = sellerUsesFiber ? "platform" : "seller";
+    if (!seller?.fiberPubkey) {
+      await this.dropClaim(claim.id);
+      throw conflict("fiber_pubkey_required", "Seller must have a Fiber identity before release.");
+    }
+    const sellerUsesFiber = true;
+    const buyerMode: ReleaseMode = "platform";
     const buyerChallenge = await this.releaseChallengeMessage(deal, buyerMode);
     const expectedBuyerLock = lockArgsFromEscrow(deal.escrowLockArgs, 2);
     if (!signatureMatchesLockArgs(buyerChallenge, buyerSignature.trim(), expectedBuyerLock)) {
@@ -323,7 +303,7 @@ export class DealService {
     if (coSignerSignature && coSigner) {
       resolvedCoSigner = coSigner;
       resolvedSignature = coSignerSignature;
-    } else if (sellerUsesFiber) {
+    } else {
       resolvedCoSigner = "platform";
       if (!deal.payoutInvoice) {
         await this.dropClaim(claim.id);
@@ -340,31 +320,10 @@ export class DealService {
         await this.dropClaim(claim.id);
         throw error;
       }
-    } else {
-      resolvedCoSigner = "seller";
-      if (!deal.sellerReleaseSignature) {
-        await this.dropClaim(claim.id);
-        throw conflict("seller_signature_required", "The seller has not approved the release yet. Ask the seller to approve it in Vouch.");
-      }
-      const sellerChallenge = await this.releaseChallengeMessage(deal, "seller");
-      const expectedSellerLock = lockArgsFromEscrow(deal.escrowLockArgs, 22);
-      if (!signatureMatchesLockArgs(sellerChallenge, deal.sellerReleaseSignature, expectedSellerLock)) {
-        await this.database.collections.deals.updateOne({ _id: dealId }, { $set: { sellerReleaseSignature: null, updatedAt: new Date() } });
-        await this.dropClaim(claim.id);
-        throw conflict("seller_approval_invalid", "The seller's release approval is no longer valid. Ask the seller to approve again.");
-      }
-      resolvedSignature = deal.sellerReleaseSignature;
     }
-    if (resolvedCoSigner === "platform") {
-      if (!sellerUsesFiber) {
-        await this.dropClaim(claim.id);
-        throw conflict("external_fiber_required", "A platform release needs an external Fiber node. Sellers without a node use a direct release instead.");
-      }
-    } else if (resolvedCoSigner === "seller") {
-      if (sellerUsesFiber) {
-        await this.dropClaim(claim.id);
-        throw conflict("direct_release_not_allowed", "Sellers with an external Fiber node must release over Fiber. Clear the Fiber key to use a direct release.");
-      }
+    if (resolvedCoSigner !== "platform") {
+      await this.dropClaim(claim.id);
+      throw conflict("direct_release_not_allowed", "All releases settle over Fiber.");
     }
     // reassign for downstream use
     coSigner = resolvedCoSigner;
@@ -388,7 +347,7 @@ export class DealService {
         {
           $set: {
             releaseTxHash: txHash,
-            releaseDestination: coSigner === "seller" ? "SELLER" : "PLATFORM",
+            releaseDestination: "PLATFORM",
             updatedAt: new Date()
           }
         },
@@ -743,25 +702,9 @@ export class DealService {
       return true;
     });
     if (!committed) return false;
-    if (deal.releaseDestination === "SELLER") {
-      // Direct release: the CKB already lands at the seller's address, so mark
-      // the payout as confirmed and issue the receipt without a Fiber payment.
-      await this.database.transaction(async (session) => {
-        const marked = await this.database.collections.deals.updateOne(
-          { _id: deal._id, state: "RELEASED", payoutConfirmedAt: null },
-          { $set: { payoutConfirmedAt: new Date(), updatedAt: new Date() } },
-          { session }
-        );
-        if (marked.modifiedCount === 1) {
-          await addAuditLog(this.database.collections, session, "chain:ckb-testnet", "DEAL", deal._id, "DIRECT_RELEASE_PAID", {});
-        }
-      });
-      try { await this.receipts.generate(deal._id); } catch { /* ignore */ }
-    } else {
-      // Platform release: the escrow moves to the platform lock, and the platform
-      // pays the seller's Fiber invoice.
-      await this.jobs.enqueuePayout(deal._id.toHexString());
-    }
+    // All releases settle over Fiber: enqueue the payout worker. A payout that
+    // does not succeed means the transaction is not complete.
+    await this.jobs.enqueuePayout(deal._id.toHexString());
     const [buyer, seller] = await Promise.all([
       this.database.collections.users.findOne({ _id: deal.buyerId }),
       this.database.collections.users.findOne({ _id: deal.sellerId })

@@ -47,7 +47,7 @@ const stateLine = (deal: DealDetail, isBuyer: boolean): string => {
       return isBuyer ? "Funds locked · You (Buyer)" : "Funds locked · You (Seller)";
     case "RELEASED":
       if (deal.payoutConfirmedAt) {
-        return deal.releaseDestination === "SELLER" ? "Paid out · paid directly to seller" : "Paid out · Seller settled over Fiber";
+        return "Paid out · Seller settled over Fiber";
       }
       return "Released · payout pending";
     case "REFUNDED":
@@ -387,21 +387,15 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
           el("p", { class: "muted small", text: "Locked on Fiber until you release" })
         ])
       ]),
-      el("div", { class: "deal-status-box " + (deal.seller.fiberPubkey
-        ? (deal.invoiceSubmitted ? "deal-status-box-green" : "deal-status-box-blue")
-        : (deal.sellerSignatureOnFile ? "deal-status-box-green" : "deal-status-box-blue")) }, [
-        el("span", { class: "deal-status-icon " + (deal.seller.fiberPubkey
-          ? (deal.invoiceSubmitted ? "green" : "blue")
-          : (deal.sellerSignatureOnFile ? "green" : "blue")), html: deal.seller.fiberPubkey
-            ? (deal.invoiceSubmitted ? icons.check : icons.clock)
-            : (deal.sellerSignatureOnFile ? icons.check : icons.clock) }),
+      el("div", { class: "deal-status-box " + (deal.seller.fiberPubkey && deal.invoiceSubmitted ? "deal-status-box-green" : "deal-status-box-blue") }, [
+        el("span", { class: "deal-status-icon " + (deal.seller.fiberPubkey && deal.invoiceSubmitted ? "green" : "blue"), html: deal.seller.fiberPubkey && deal.invoiceSubmitted ? icons.check : icons.clock }),
         el("div", {}, [
           el("strong", { text: deal.seller.fiberPubkey
             ? (deal.invoiceSubmitted ? "Seller invoice received" : "Waiting for seller")
-            : (deal.sellerSignatureOnFile ? "Seller approved release" : "Waiting for seller approval") }),
+            : "Seller Fiber identity required" }),
           el("p", { class: "muted small", text: deal.seller.fiberPubkey
             ? (deal.invoiceSubmitted ? "Buyer can release over Fiber." : "Seller must submit a Fiber invoice.")
-            : (deal.sellerSignatureOnFile ? "Vouch will apply the seller signature automatically." : "Vouch will pay the seller's CKB address directly.") })
+            : "The seller must log in again to receive a Fiber identity." })
         ])
       ]),
       el("details", { class: "deal-disclosure" }, [
@@ -579,7 +573,7 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         ]),
         el("span", { class: "deal-pill", text: "Payout step" }),
         el("div", { class: "deal-invoice-label", text: "Payout mode" }),
-        el("p", { class: "muted small", text: "Vouch-managed: Vouch will pay your CKB address directly when the buyer releases. No invoice needed." }),
+        el("p", { class: "muted small", text: "Fiber required: the seller must log in again to receive a Fiber identity before payout." }),
         el("p", { class: "muted small", text: approved ? "You have approved the release. The buyer can release now." : "Approve the release so the buyer can release the escrow to you." }),
         approve
       ]);
@@ -769,8 +763,8 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
         el("span", { class: "chip " + (confirmed ? "chip-released" : "chip-awaiting_fund"), text: confirmed ? "Confirmed" : "Pending" })
       ]),
       el("p", { class: "muted small", text: confirmed
-        ? (deal.releaseDestination === "SELLER" ? "Paid directly to the seller's CKB address. A verifiable receipt is available." : "Fiber reported Success. A verifiable receipt is available.")
-        : (deal.releaseDestination === "SELLER" ? "The release is confirmed on CKB. No Fiber payout is needed." : "The release is confirmed on CKB. The platform is paying the seller's verified invoice over Fiber; this can retry.") }),
+        ? "Fiber reported Success. A verifiable receipt is available."
+        : "The release is confirmed on CKB. The platform is paying the seller's verified invoice over Fiber; this can retry." }),
       deal.payoutPaymentHash ? hashRow("Fiber payment", deal.payoutPaymentHash) : null
     ].filter(Boolean) as HTMLElement[]);
     if (deal.payoutAttempts > 0 && !confirmed) {
