@@ -7,18 +7,21 @@ import { validateTelegramInitData, type TelegramIdentity } from "../../security/
 import type { TokenService } from "../../security/tokens.js";
 import type { AppConfig } from "../../config.js";
 import { FiberRpcClient } from "../../adapters/fiber-rpc.js";
+import { RailwayProvisioner } from "../../adapters/railway-provisioner.js";
 
 export class AuthService {
   private readonly database: Database;
   private readonly collections: Collections;
   private readonly tokens: TokenService;
   private readonly config: AppConfig;
+  private readonly provisioner: RailwayProvisioner;
 
   public constructor(database: Database, tokens: TokenService, appConfig: AppConfig) {
     this.database = database;
     this.collections = database.collections;
     this.tokens = tokens;
     this.config = appConfig;
+    this.provisioner = new RailwayProvisioner(appConfig);
   }
 
   public async loginWithTelegram(initData: string): Promise<{ user: UserDocument; accessToken: string; refreshToken: string; refreshExpiresAt: Date }> {
@@ -123,6 +126,7 @@ export class AuthService {
             _id: new ObjectId(),
             vouchName: null,
             fiberPubkey: null,
+            fiberNodeRpcUrl: null,
             ckbAddress: null,
             wallets: [],
             createdAt: now
@@ -194,15 +198,30 @@ export class AuthService {
   }
 
   private async ensureFiberIdentity(user: UserDocument): Promise<void> {
-    if (user.fiberPubkey) return;
-    const fiber = new FiberRpcClient(this.config);
-    const pubkey = await fiber.getNodePubkey();
-    if (!pubkey) return;
+    // No platform-node fallback: every user must have a dedicated node and its
+    // own Fiber invoice address. Provision one on demand if it is missing.
+    if (user.fiberPubkey && user.fiberNodeRpcUrl) return;
+
+    if (user.fiberNodeRpcUrl) {
+      const fiber = new FiberRpcClient(this.config, user.fiberNodeRpcUrl);
+      const pubkey = await fiber.getNodePubkey();
+      if (pubkey) {
+        await this.collections.users.updateOne(
+          { _id: user._id },
+          { $set: { fiberPubkey: pubkey, updatedAt: new Date() } }
+        );
+        user.fiberPubkey = pubkey;
+        return;
+      }
+    }
+
+    const provisioned = await this.provisioner.provision(user._id.toHexString());
     await this.collections.users.updateOne(
       { _id: user._id },
-      { $set: { fiberPubkey: pubkey, updatedAt: new Date() } }
+      { $set: { fiberNodeRpcUrl: provisioned.rpcUrl, fiberPubkey: provisioned.pubkey, updatedAt: new Date() } }
     );
-    user.fiberPubkey = pubkey;
+    user.fiberNodeRpcUrl = provisioned.rpcUrl;
+    user.fiberPubkey = provisioned.pubkey;
   }
 
   private toAuthUser(user: UserDocument): AuthenticatedUser {

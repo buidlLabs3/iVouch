@@ -22,6 +22,7 @@ export interface UserDocument {
   lastName: string | null;
   vouchName: string | null;
   fiberPubkey: string | null;
+  fiberNodeRpcUrl: string | null;
   ckbAddress: string | null;
   wallets?: WalletDocument[];
   passkeyCredentialId?: string | null;

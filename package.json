@@ -20,6 +20,7 @@
     "test": "vitest run",
     "demo": "tsx backend/scripts/e2e-demo.ts",
     "db:indexes": "tsx backend/scripts/create-indexes.ts",
+    "fiber:provision": "tsx backend/scripts/provision-fiber-node.ts",
     "telegram:webhook": "tsx backend/scripts/set-webhook.ts",
     "contract:build": "cd contracts && cargo build --target riscv64imac-unknown-none-elf --release --locked --features onchain",
     "contract:test": "cd contracts && cargo test"

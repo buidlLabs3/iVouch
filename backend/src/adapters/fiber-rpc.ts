@@ -42,9 +42,9 @@ export class FiberRpcClient implements PayoutPort {
   private readonly rusdScript: AppConfig["rusdTypeScript"];
   private requestId = 0;
 
-  public constructor(appConfig: AppConfig) {
-    this.endpoint = appConfig.fiberRpcUrl;
-    this.authToken = appConfig.fiberRpcAuthToken;
+  public constructor(appConfig: AppConfig, endpoint?: string | null, authToken?: string | null) {
+    this.endpoint = endpoint || appConfig.fiberRpcUrl;
+    this.authToken = authToken === undefined ? appConfig.fiberRpcAuthToken : authToken;
     this.rusdScript = appConfig.rusdTypeScript;
   }
 

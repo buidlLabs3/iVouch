@@ -284,9 +284,9 @@ export class DealService {
       throw notFound("Funded deal");
     }
     const seller = await this.database.collections.users.findOne({ _id: deal.sellerId });
-    if (!seller?.fiberPubkey) {
+    if (!seller?.fiberPubkey || !seller.fiberNodeRpcUrl) {
       await this.dropClaim(claim.id);
-      throw conflict("fiber_pubkey_required", "Seller must have a Fiber identity before release.");
+      throw conflict("fiber_node_required", "Seller must have a dedicated Fiber node and invoice address before release.");
     }
     const sellerUsesFiber = true;
     const buyerMode: ReleaseMode = "platform";
@@ -681,11 +681,12 @@ export class DealService {
         this.database.collections.users.findOne({ _id: deal.buyerId }),
         this.database.collections.users.findOne({ _id: deal.sellerId })
       ]);
-      // Auto-generate the seller payout invoice on the platform Fiber node so
-      // every deal can settle over Fiber without manual invoice submission.
-      if (seller?.fiberPubkey) {
+      // Auto-generate the seller payout invoice on the seller's own Fiber node.
+      // There is no platform-node fallback: the seller must have a dedicated
+      // node and its own Fiber invoice address.
+      if (seller?.fiberPubkey && seller.fiberNodeRpcUrl) {
         try {
-          const fiber = new FiberRpcClient(this.config);
+          const fiber = new FiberRpcClient(this.config, seller.fiberNodeRpcUrl);
           const invoice = await fiber.createInvoice(
             rusdToHex(ckbToShannons(deal.amountUsd.toString())),
             "Vouch deal payout " + deal._id.toHexString()
