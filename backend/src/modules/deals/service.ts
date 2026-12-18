@@ -731,7 +731,7 @@ export class DealService {
       );
       await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "FIBER_PAYOUT_RETRY_REQUESTED", {});
     });
-    await this.jobs.enqueuePayout(dealId.toHexString());
+    await this.jobs.enqueuePayout(dealId.toHexString(), 1);
   }
 
   public async confirmRelease(deal: DealDocument): Promise<boolean> {

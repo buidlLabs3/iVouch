@@ -39,6 +39,7 @@ export const renderWallet = (host: HTMLElement): void => {
   const balanceAmountEl = el("div", { class: "wallet-balance-amount", text: "Loading…" });
   const balanceRowEl = el("span", { text: "0.00 CKB" });
   const ckbCardAmountEl = el("strong", { text: "0 CKB" });
+  const fiberCardAmountEl = el("strong", { text: "0 CKB" });
 
   host.replaceChildren(
     el("div", { class: "wallet-balance" }, [
@@ -90,24 +91,31 @@ export const renderWallet = (host: HTMLElement): void => {
           el("span", { class: "muted small", text: "Channel & network fees" })
         ]),
         el("div", { class: "wallet-card-amount" }, [
-          ckbCardAmountEl,
+          fiberCardAmountEl,
           el("span", { class: "muted small", text: "Ready" })
         ])
       ])
+    ]),
+    el("div", { class: "card", attrs: { id: "wallet-activity" } }, [
+      el("h2", { text: "Activity" }),
+      el("p", { class: "muted small", text: "Loading…", attrs: { id: "wallet-activity-status" } }),
+      el("div", { class: "stack", attrs: { id: "wallet-activity-list" } })
     ])
   );
 
-  const applyBalance = (ckbShannons: string, _rusdAmount: string): void => {
+  const applyBalance = (ckbShannons: string, _rusdAmount: string, fiberShannons?: string): void => {
     const ckbStr = ckbFromShannons(ckbShannons);
+    const fiberStr = ckbFromShannons(fiberShannons ?? "0");
     balanceAmountEl.textContent = money(ckbStr) + " CKB";
     balanceRowEl.textContent = ckbStr + " CKB";
     ckbCardAmountEl.textContent = ckbStr + " CKB";
+    fiberCardAmountEl.textContent = fiberStr + " CKB";
   };
 
   const refreshBalance = async (): Promise<void> => {
     try {
       const result = await api.balance();
-      applyBalance(result.ckbShannons, result.rusdAmount);
+      applyBalance(result.ckbShannons, result.rusdAmount, result.fiberShannons);
     } catch {
       // Keep the last shown values on failure.
     }
@@ -137,6 +145,39 @@ export const renderWallet = (host: HTMLElement): void => {
       }
       lockedAmountEl.textContent = money(String(lockedUsd)) + " CKB";
       lockedCountEl.textContent = lockedCount + " active buyer deal" + (lockedCount === 1 ? "" : "s");
+
+      // Activity list
+      const statusEl = document.getElementById("wallet-activity-status");
+      const listEl = document.getElementById("wallet-activity-list");
+      if (listEl) {
+        listEl.replaceChildren();
+        let count = 0;
+        for (const deal of page.items.slice(0, 8)) {
+          const role = deal.buyerId === user.id ? "Buy" : "Sell";
+          const row = el("div", { class: "kv" }, [
+            el("span", { class: "k small", text: role + " · " + deal.state }, []),
+            el("span", { class: "v small", text: money(deal.amountUsd) + " CKB" })
+          ]);
+          listEl.append(row);
+          count += 1;
+        }
+        try {
+          const payments = await api.fiberPayments();
+          for (const p of payments.slice(0, 8)) {
+            const row = el("div", { class: "kv" }, [
+              el("span", { class: "k small mono", text: String(p.paymentHash).slice(0, 10) + "…" }),
+              el("span", { class: "v small", text: String(p.status) })
+            ]);
+            listEl.append(row);
+            count += 1;
+          }
+        } catch { /* ignore */ }
+        if (count === 0) {
+          if (statusEl) statusEl.textContent = "No activity yet.";
+        } else {
+          if (statusEl) statusEl.textContent = "";
+        }
+      }
     } catch {
       // Ignore; leave zeros.
     }

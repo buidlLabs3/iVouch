@@ -249,7 +249,16 @@ export const buildServer = async (): Promise<{
       return { address: null, ckbShannons: "0", rusdAmount: "0" };
     }
     const balance = await ckb.getBalance(address);
-    return { address, ckbShannons: balance.ckbShannons, rusdAmount: balance.rusdAmount };
+    let fiberShannons = "0";
+    try {
+      if (user.fiberNodeRpcUrl) {
+        const userFiber = new FiberRpcClient(config, user.fiberNodeRpcUrl);
+        fiberShannons = await userFiber.fiberBalanceShannons();
+      }
+    } catch {
+      fiberShannons = "0";
+    }
+    return { address, ckbShannons: balance.ckbShannons, rusdAmount: balance.rusdAmount, fiberShannons };
   });
   registerListingRoutes(app, listings);
   registerDealRoutes(app, deals, receipts);

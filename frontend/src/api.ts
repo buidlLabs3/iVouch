@@ -221,8 +221,8 @@ export class ApiClient {
     return this.request<{ privateKey: string; address: string }>("POST", "/api/wallets/create");
   }
 
-  public async balance(): Promise<{ address: string | null; ckbShannons: string; rusdAmount: string }> {
-    return this.request<{ address: string | null; ckbShannons: string; rusdAmount: string }>("GET", "/api/balance");
+  public async balance(): Promise<{ address: string | null; ckbShannons: string; rusdAmount: string; fiberShannons?: string }> {
+    return this.request<{ address: string | null; ckbShannons: string; rusdAmount: string; fiberShannons?: string }>("GET", "/api/balance");
   }
 
   public async updateProfile(patch: { vouchName?: string; ckbAddress?: string | null; fiberPubkey?: string | null; wallets?: Array<{ id?: string; type: "telegram" | "ckb"; label?: string | null; address: string; isDefault?: boolean }> }): Promise<User> {

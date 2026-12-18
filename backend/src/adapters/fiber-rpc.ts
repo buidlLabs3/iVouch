@@ -123,6 +123,41 @@ export class FiberRpcClient implements PayoutPort {
     }
   }
 
+  public async listChannels(): Promise<Array<{ localBalance: string; remoteBalance: string; state: string }>> {
+    try {
+      const result = await this.call("list_channels", [{}]);
+      const root = z.record(z.string(), z.unknown()).parse(result);
+      const channels = Array.isArray(root["channels"]) ? root["channels"] : [];
+      return channels.map((channel) => {
+        const record = z.record(z.string(), z.unknown()).parse(channel);
+        const state = record["state"];
+        const stateName = (typeof state === "object" && state !== null && "state_name" in state)
+          ? String((state as Record<string, unknown>)["state_name"])
+          : "";
+        return {
+          localBalance: typeof record["local_balance"] === "string" ? record["local_balance"] : "0x0",
+          remoteBalance: typeof record["remote_balance"] === "string" ? record["remote_balance"] : "0x0",
+          state: stateName
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  public async fiberBalanceShannons(): Promise<string> {
+    try {
+      const channels = await this.listChannels();
+      let total = 0n;
+      for (const channel of channels) {
+        total += BigInt(channel.localBalance);
+      }
+      return total.toString();
+    } catch {
+      return "0";
+    }
+  }
+
   public async ping(): Promise<void> {
     await this.call("node_info", []);
   }
@@ -134,10 +169,10 @@ export class FiberRpcClient implements PayoutPort {
 
   public async listPayments(status?: string, limit = 50): Promise<FiberPaymentRecord[]> {
     try {
-      const params: Record<string, unknown> = { limit: String(limit) };
+      const params: Record<string, unknown> = {};
       if (status) params.status = status;
       const result = listPaymentsResultSchema.parse(await this.call("list_payments", [params]));
-      return result.payments.map((payment) => ({
+      return result.payments.slice(0, limit).map((payment) => ({
         paymentHash: payment.payment_hash,
         status: payment.status === "Inflight" ? "InFlight" : payment.status,
         createdAt: typeof payment.created_at === "number" ? payment.created_at : (payment.created_at ? Number(payment.created_at) : null),
