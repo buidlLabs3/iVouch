@@ -8,7 +8,7 @@ export const openApiDocument = {
   info: {
     title: "Vouch API",
     version: "1.0.0",
-    description: "Testnet-only buyer/seller chat with RUSD escrow on CKB and Fiber seller payouts."
+    description: "Marketplace for strangers to buy and sell. Testnet-only buyer/seller chat with RUSD escrow on CKB and Fiber seller payouts."
   },
   servers: [{ url: "/", description: "This deployment" }],
   components: {

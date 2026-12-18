@@ -79,7 +79,7 @@ export class TelegramBotAdapter implements NotificationPort {
     this.bot.command("sell", async (context) => this.handleSell(context));
     this.bot.command("buy", async (context) => this.handleBuy(context));
     this.bot.command("start", async (context) => {
-      await context.reply("Welcome to Vouch. Use /sell to create a listing or /buy with a listing link to start an escrow deal.");
+      await context.reply("Welcome to Vouch — a marketplace for strangers to buy and sell.\n\nTestnet-only Telegram Mini App for buyer-seller chat and RUSD escrow on CKB, with seller payout over Fiber.\n\nUse /sell to create a listing or /buy with a listing link to start an escrow deal.");
     });
     this.bot.catch(() => undefined);
   }
