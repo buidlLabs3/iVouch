@@ -226,13 +226,14 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
       if (cells.length <= 1) {
         return null;
       }
+      const feeBuffer = 1_000_000n;
       const inputs = cells.map((cell) => ({ previousOutput: cell.outPoint, since: 0n }));
       const tx = ccc.Transaction.from({
         inputs,
-        outputs: [{ capacity: total, lock }],
+        outputs: [{ capacity: total - feeBuffer, lock }],
         outputsData: ["0x"]
       });
-      await tx.completeFeeBy(signer);
+      await signer.prepareTransaction(tx as unknown as ccc.TransactionLike);
       return await signer.sendTransaction(tx as unknown as ccc.TransactionLike);
     } catch {
       return null;
