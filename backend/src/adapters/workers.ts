@@ -265,6 +265,13 @@ const processPayout = async (
       });
     }
     await receipts.generate(dealId);
+    const [buyerUser, sellerUser] = await Promise.all([
+      database.collections.users.findOne({ _id: deal.buyerId }, { projection: { telegramId: 1 } }),
+      database.collections.users.findOne({ _id: deal.sellerId }, { projection: { telegramId: 1 } })
+    ]);
+    const successText = "Fiber payout completed for your Vouch deal. The receipt is now available.";
+    if (buyerUser) await notifier.sendDealMessage(buyerUser.telegramId, successText, dealIdText);
+    if (sellerUser) await notifier.sendDealMessage(sellerUser.telegramId, successText, dealIdText);
     return;
   }
   if (payment.status === "Failed" || payment.status === "Cancelled") {
