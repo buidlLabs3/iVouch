@@ -59,6 +59,12 @@ export interface FiberPaymentRecord {
   fee: string | null;
 }
 
+export interface FiberNodeInfo {
+  pubkey: string;
+  defaultFundingLockScript: { codeHash: string; hashType: string; args: string } | null;
+  autoAcceptCkbFundingAmount: string | null;
+}
+
 export class FiberRpcClient implements PayoutPort {
   private readonly endpoint: string;
   private readonly authToken: string | null;
@@ -96,6 +102,41 @@ export class FiberRpcClient implements PayoutPort {
     return result.payment_hash;
   }
 
+  public async getNodeInfo(): Promise<FiberNodeInfo> {
+    const result = await this.call("node_info", []);
+    const root = z.record(z.string(), z.unknown()).parse(result);
+    const pubkey = typeof root["pubkey"] === "string" ? root["pubkey"] : "";
+    const lock = root["default_funding_lock_script"];
+    let script: FiberNodeInfo["defaultFundingLockScript"] = null;
+    if (lock && typeof lock === "object") {
+      const v = z.object({
+        code_hash: z.string().optional(),
+        hash_type: z.string().optional(),
+        args: z.string().optional()
+      }).safeParse(lock);
+      if (v.success && v.data.code_hash && v.data.hash_type && v.data.args) {
+        script = { codeHash: v.data.code_hash, hashType: v.data.hash_type, args: v.data.args };
+      }
+    }
+    const auto = root["auto_accept_channel_ckb_funding_amount"];
+    return {
+      pubkey,
+      defaultFundingLockScript: script,
+      autoAcceptCkbFundingAmount: typeof auto === "string" ? auto : null
+    };
+  }
+
+  public async connectPeer(pubkey: string, address: string): Promise<void> {
+    await this.call("connect_peer", [{ pubkey, address, save: true }]);
+  }
+
+  public async openChannel(pubkey: string, fundingAmountHex: string): Promise<string> {
+    const result = await this.call("open_channel", [{ pubkey, funding_amount: fundingAmountHex, public: true }]);
+    const root = z.record(z.string(), z.unknown()).parse(result);
+    const temp = root["temporary_channel_id"];
+    return typeof temp === "string" ? temp : "";
+  }
+
   public async getNodePubkey(): Promise<string | null> {
     try {
       const result = await this.call("node_info", []);
@@ -123,7 +164,7 @@ export class FiberRpcClient implements PayoutPort {
     }
   }
 
-  public async listChannels(): Promise<Array<{ localBalance: string; remoteBalance: string; state: string }>> {
+  public async listChannels(): Promise<Array<{ localBalance: string; remoteBalance: string; state: string; pubkey: string }>> {
     try {
       const result = await this.call("list_channels", [{}]);
       const root = z.record(z.string(), z.unknown()).parse(result);
@@ -134,10 +175,12 @@ export class FiberRpcClient implements PayoutPort {
         const stateName = (typeof state === "object" && state !== null && "state_name" in state)
           ? String((state as Record<string, unknown>)["state_name"])
           : "";
+        const pubkey = typeof record["pubkey"] === "string" ? record["pubkey"] : "";
         return {
           localBalance: typeof record["local_balance"] === "string" ? record["local_balance"] : "0x0",
           remoteBalance: typeof record["remote_balance"] === "string" ? record["remote_balance"] : "0x0",
-          state: stateName
+          state: stateName,
+          pubkey
         };
       });
     } catch {

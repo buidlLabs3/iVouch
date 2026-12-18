@@ -205,6 +205,22 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     }
   }
 
+  public async sendCkbFromPlatform(toAddress: string, amountShannons: bigint): Promise<string> {
+    if (!this.config.escrowPlatformPrivateKey) {
+      throw conflict("platform_key_not_configured", "The platform private key is not configured.");
+    }
+    const signer = new ccc.SignerCkbPrivateKey(this.cccClient, this.config.escrowPlatformPrivateKey);
+    await signer.connect();
+    const toScript = (await ccc.Address.fromString(toAddress, this.cccClient)).script;
+    const tx = ccc.Transaction.from({
+      outputs: [{ capacity: amountShannons, lock: toScript }],
+      outputsData: ["0x"]
+    });
+    await tx.completeInputsByCapacity(signer);
+    await tx.completeFeeBy(signer);
+    return await signer.sendTransaction(tx as any);
+  }
+
   public async getBalance(address: string): Promise<{ ckbShannons: string; rusdAmount: string }> {
     let parsed: ccc.Address;
     try {

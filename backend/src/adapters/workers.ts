@@ -11,6 +11,7 @@ import { isRefundEligible, nextPayoutAttempt } from "../policies.js";
 import { addAuditLog } from "../modules/auth/service.js";
 import type { DealService } from "../modules/deals/service.js";
 import type { ReceiptService } from "../modules/receipts/service.js";
+import { ensureSellerChannelReady } from "./fiber-channel-setup.js";
 import type { VouchQueues } from "./queues.js";
 
 interface DealJobData {
@@ -57,7 +58,7 @@ export class VouchWorkers {
     }, { connection: timeoutConnection, concurrency: 4 });
     const payoutWorker = new Worker("vouch-payout", async (job) => {
       const { dealId } = dealJobSchema(job.data);
-      await processPayout(input.database, input.queues, input.payout, input.receipts, dealId, input.notifier, input.config.platformArbiterTelegramId);
+      await processPayout(input.database, input.queues, input.payout, input.receipts, dealId, input.notifier, input.config.platformArbiterTelegramId, input.config);
     }, { connection: payoutConnection, concurrency: 4 });
 
     for (const worker of [chainWorker, timeoutWorker, payoutWorker]) {
@@ -191,13 +192,26 @@ const processPayout = async (
   receipts: ReceiptService,
   dealIdText: string,
   notifier: NotificationPort,
-  arbiterTelegramId: string | null
+  arbiterTelegramId: string | null,
+  config: AppConfig
 ): Promise<void> => {
   const dealId = new ObjectId(dealIdText);
   const deal = await database.collections.deals.findOne({ _id: dealId, state: "RELEASED" });
   // Every release now routes through Fiber, so every released deal needs the
   // off-chain Fiber payout to the seller.
   if (!deal || !deal.payoutInvoice) return;
+
+  // Ensure a ChannelReady channel exists between the platform and the seller's
+  // node before attempting the payment. This automates node funding, peer
+  // connection, and channel opening so a payout retry can recover on its own.
+  const seller = await database.collections.users.findOne({ _id: deal.sellerId });
+  if (seller) {
+    const setup = await ensureSellerChannelReady({ database, config, seller, dealAmountShannons: BigInt(deal.amountUsd.toString()) * 100_000_000n });
+    if (!setup.ready) {
+      await handlePayoutFailure(database, queues, deal, "Fiber channel not ready: " + (setup.reason ?? "unknown"), notifier, arbiterTelegramId);
+      return;
+    }
+  }
   let paymentHash = deal.payoutPaymentHash;
   if (!paymentHash) {
     const lockKey = "vouch:payout-lock:" + dealIdText;
