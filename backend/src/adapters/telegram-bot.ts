@@ -86,6 +86,12 @@ export class TelegramBotAdapter implements NotificationPort {
 
   public async init(): Promise<void> {
     await this.bot.init();
+    try {
+      await this.bot.api.setMyDescription("Market place for strangers to buy and sell.");
+      await this.bot.api.setMyShortDescription("Market place for strangers to buy and sell.");
+    } catch {
+      return;
+    }
   }
 
   public registerWebhook(app: FastifyInstance): void {

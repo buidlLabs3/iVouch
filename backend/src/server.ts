@@ -263,6 +263,7 @@ export const buildServer = async (): Promise<{
   registerListingRoutes(app, listings);
   registerDealRoutes(app, deals, receipts);
   registerReceiptRoutes(app, receipts, config);
+  if (telegram) await telegram.init();
   telegram.registerWebhook(app);
 
   const miniAppBuilt = existsSync(frontendRoot);
