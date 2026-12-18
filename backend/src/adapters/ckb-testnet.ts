@@ -205,6 +205,40 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     }
   }
 
+  public async consolidatePlatformCkb(): Promise<string | null> {
+    if (!this.config.escrowPlatformPrivateKey) {
+      return null;
+    }
+    try {
+      const signer = new ccc.SignerCkbPrivateKey(this.cccClient, this.config.escrowPlatformPrivateKey);
+      await signer.connect();
+      const address = await signer.getInternalAddress();
+      const lock = (await ccc.Address.fromString(address, this.cccClient)).script;
+      const cells: ccc.Cell[] = [];
+      let total = 0n;
+      for await (const cell of this.cccClient.findCellsByLock(lock, null, true)) {
+        if (cell.cellOutput.type) {
+          continue;
+        }
+        cells.push(cell);
+        total += BigInt(cell.cellOutput.capacity);
+      }
+      if (cells.length <= 1) {
+        return null;
+      }
+      const inputs = cells.map((cell) => ({ previousOutput: cell.outPoint, since: 0n }));
+      const tx = ccc.Transaction.from({
+        inputs,
+        outputs: [{ capacity: total, lock }],
+        outputsData: ["0x"]
+      });
+      await tx.completeFeeBy(signer);
+      return await signer.sendTransaction(tx as unknown as ccc.TransactionLike);
+    } catch {
+      return null;
+    }
+  }
+
   public async sendCkbFromPlatform(toAddress: string, amountShannons: bigint): Promise<string> {
     if (!this.config.escrowPlatformPrivateKey) {
       throw conflict("platform_key_not_configured", "The platform private key is not configured.");
@@ -218,7 +252,7 @@ export class CkbTestnetClient implements EscrowFundingPort, EscrowTransactionPor
     });
     await tx.completeInputsByCapacity(signer);
     await tx.completeFeeBy(signer);
-    return await signer.sendTransaction(tx as any);
+          return await signer.sendTransaction(tx as unknown as ccc.TransactionLike);
   }
 
   public async getBalance(address: string): Promise<{ ckbShannons: string; rusdAmount: string }> {

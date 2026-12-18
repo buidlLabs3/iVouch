@@ -9,7 +9,7 @@ const CKB = 100_000_000n;
 const SELLER_TOPUP_THRESHOLD = 300n * CKB;
 const SELLER_TOPUP_AMOUNT = 500n * CKB;
 const PLATFORM_TOPUP_THRESHOLD = 20000n * CKB;
-const PLATFORM_TOPUP_AMOUNT = 50000n * CKB;
+const PLATFORM_TOPUP_AMOUNT = 100000n * CKB;
 const CHANNEL_BUFFER = 200n * CKB;
 
 export interface ChannelSetupResult {
@@ -47,7 +47,7 @@ export const ensureSellerChannelReady = async (input: {
   seller: UserDocument;
   dealAmountShannons?: bigint;
 }): Promise<ChannelSetupResult> => {
-  const { database, config, seller } = input;
+  const { config, seller } = input;
   if (!seller.fiberPubkey || !seller.fiberNodeRpcUrl) {
     return { ready: false, reason: "seller_missing_fiber_node" };
   }
@@ -71,7 +71,7 @@ export const ensureSellerChannelReady = async (input: {
     const lock = nodeInfo.defaultFundingLockScript;
     if (lock) {
       const client = new ccc.ClientPublicTestnet({ url: config.ckbRpcUrl });
-      const script = ccc.Script.from({ codeHash: lock.codeHash, hashType: lock.hashType as any, args: lock.args });
+      const script = ccc.Script.from({ codeHash: lock.codeHash, hashType: lock.hashType as "data" | "type" | "data1" | "data2", args: lock.args });
       const address = ccc.Address.fromScript(script, client).toString();
       const balance = await ckb.getBalance(address);
       if (BigInt(balance.ckbShannons) < SELLER_TOPUP_THRESHOLD) {
@@ -79,8 +79,16 @@ export const ensureSellerChannelReady = async (input: {
         await waitForBalance(ckb, address, SELLER_TOPUP_THRESHOLD, 60_000);
       }
     }
-  } catch (error) {
-    console.error("seller node top-up failed:", error instanceof Error ? error.message : error);
+  } catch {
+    // Best effort.
+  }
+
+  // 0. Consolidate the platform's CKB cells into one large cell so channel
+  //    funding does not fail on UTXO fragmentation.
+  try {
+    await ckb.consolidatePlatformCkb();
+  } catch {
+    // Best effort.
   }
 
   // 2. Top up the platform node wallet from platform funds when it is low, so
@@ -90,7 +98,7 @@ export const ensureSellerChannelReady = async (input: {
     const lock = nodeInfo.defaultFundingLockScript;
     if (lock) {
       const client = new ccc.ClientPublicTestnet({ url: config.ckbRpcUrl });
-      const script = ccc.Script.from({ codeHash: lock.codeHash, hashType: lock.hashType as any, args: lock.args });
+      const script = ccc.Script.from({ codeHash: lock.codeHash, hashType: lock.hashType as "data" | "type" | "data1" | "data2", args: lock.args });
       const address = ccc.Address.fromScript(script, client).toString();
       const balance = await ckb.getBalance(address);
       if (BigInt(balance.ckbShannons) < PLATFORM_TOPUP_THRESHOLD) {
@@ -98,8 +106,8 @@ export const ensureSellerChannelReady = async (input: {
         await waitForBalance(ckb, address, PLATFORM_TOPUP_THRESHOLD, 60_000);
       }
     }
-  } catch (error) {
-    console.error("platform node top-up failed:", error instanceof Error ? error.message : error);
+  } catch {
+    // Best effort.
   }
 
   // 3. Seller node dials the platform.
@@ -135,12 +143,24 @@ export const ensureSellerChannelReady = async (input: {
   }
 
   // 5. Open a new channel from platform to seller with enough capacity.
-  try {
-    await platformFiber.openChannel(seller.fiberPubkey, fundingHex);
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (!msg.toLowerCase().includes("already") && !msg.toLowerCase().includes("duplicate")) {
-      // Still poll; the channel may be opening.
+  //    Retry with consolidation when the node reports capacity fragmentation.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await platformFiber.openChannel(seller.fiberPubkey, fundingHex);
+      break;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.toLowerCase().includes("already") || msg.toLowerCase().includes("duplicate")) {
+        break;
+      }
+      if (msg.toLowerCase().includes("capacity") || msg.toLowerCase().includes("fragment")) {
+        try {
+          await ckb.consolidatePlatformCkb();
+        } catch {
+          // Best effort.
+        }
+      }
+      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
     }
   }
 

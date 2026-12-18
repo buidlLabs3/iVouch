@@ -75,11 +75,35 @@ export class RailwayProvisioner {
     const serviceId = createData?.serviceCreate?.id as string;
     if (!serviceId) throw new Error("Railway did not return a service id.");
 
-    // Set the Fiber password variable and the auto-accept contribution. A zero
-    // (or tiny) contribution keeps the acceptor from needing its own CKB
-    // balance, so channels can be opened to nodes with empty wallets.
+    // Create a TCP proxy for P2P on port 8228 first, so its address can be
+    // announced by the node and used for inbound channel funding.
+    let announcedAddr = "";
+    try {
+      const tcpData = await gql(token, "mutation TcpProxyCreate($input: TCPProxyCreateInput!) { tcpProxyCreate(input: $input) { id domain proxyPort } }", {
+        input: { serviceId, environmentId, applicationPort: 8228 }
+      });
+      const tcpDomain = tcpData?.tcpProxyCreate?.domain as string | undefined;
+      const tcpPort = tcpData?.tcpProxyCreate?.proxyPort as number | undefined;
+      if (tcpDomain && tcpPort) {
+        announcedAddr = "/dns4/" + tcpDomain.replace(/^https?:\/\//, "").replace(/\/$/, "") + "/tcp/" + tcpPort;
+      }
+    } catch {
+      // TCP proxy creation is optional; payouts may need manual channel setup.
+    }
+
+    // Set the Fiber password variable, the auto-accept contribution, and the
+    // announced address. A zero (or tiny) contribution keeps the acceptor from
+    // needing its own CKB balance, so channels can be opened to nodes with
+    // empty wallets.
+    const variables: Record<string, string> = {
+      FIBER_SECRET_KEY_PASSWORD: password,
+      FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT: "10000000000"
+    };
+    if (announcedAddr) {
+      variables.FIBER_ANNOUNCED_ADDR = announcedAddr;
+    }
     await gql(token, "mutation VariableCollectionUpsert($input: VariableCollectionUpsertInput!) { variableCollectionUpsert(input: $input) }", {
-      input: { projectId, environmentId, serviceId, variables: { FIBER_SECRET_KEY_PASSWORD: password, FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT: "10000000000" } }
+      input: { projectId, environmentId, serviceId, variables }
     });
 
     // Create a volume for key persistence (best effort).
@@ -98,15 +122,6 @@ export class RailwayProvisioner {
     const domain = domainData?.serviceDomainCreate?.domain as string;
     if (!domain) throw new Error("Railway did not return a service domain.");
     const rpcUrl = "https://" + domain.replace(/^https?:\/\//, "").replace(/\/$/, "");
-
-    // Create a TCP proxy for P2P on port 8228 (best effort).
-    try {
-      await gql(token, "mutation TcpProxyCreate($input: TCPProxyCreateInput!) { tcpProxyCreate(input: $input) { id domain proxyPort } }", {
-        input: { serviceId, environmentId, applicationPort: 8228 }
-      });
-    } catch {
-      // TCP proxy creation is optional; payouts may need manual channel setup.
-    }
 
     // Wait for the node to report a pubkey.
     let pubkey: string | null = null;
