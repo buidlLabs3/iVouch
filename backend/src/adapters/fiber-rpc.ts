@@ -178,7 +178,7 @@ export class FiberRpcClient implements PayoutPort {
     }
   }
 
-  public async listChannels(): Promise<Array<{ channelId: string; localBalance: string; remoteBalance: string; state: string; pubkey: string }>> {
+  public async listChannels(): Promise<Array<{ channelId: string; localBalance: string; remoteBalance: string; state: string; pubkey: string; enabled: boolean }>> {
     try {
       const result = await this.call("list_channels", [{}]);
       const root = z.record(z.string(), z.unknown()).parse(result);
@@ -196,7 +196,8 @@ export class FiberRpcClient implements PayoutPort {
           localBalance: typeof record["local_balance"] === "string" ? record["local_balance"] : "0x0",
           remoteBalance: typeof record["remote_balance"] === "string" ? record["remote_balance"] : "0x0",
           state: stateName,
-          pubkey
+          pubkey,
+          enabled: record["enabled"] !== false
         };
       });
     } catch {
@@ -269,7 +270,7 @@ export class FiberRpcClient implements PayoutPort {
       throw unavailable("Fiber testnet returned an invalid JSON-RPC response.");
     }
     if (envelope.data.error) {
-      throw unavailable("Fiber RPC " + method + " failed with code " + envelope.data.error.code + ".");
+      throw unavailable("Fiber RPC " + method + " failed with code " + envelope.data.error.code + ": " + envelope.data.error.message);
     }
     if (envelope.data.result === undefined) {
       throw unavailable("Fiber RPC " + method + " returned no result.");

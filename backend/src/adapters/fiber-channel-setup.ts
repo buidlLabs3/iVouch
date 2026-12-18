@@ -129,9 +129,16 @@ export const ensureSellerChannelReady = async (input: {
         c.state === "ChannelReady" &&
         BigInt(c.localBalance) >= required
     );
-    // Disable depleted channels to the same seller so they stop blocking.
+    // Re-enable channels that now have enough capacity (they may have been
+    // disabled earlier for a larger deal) and disable depleted ones so they
+    // do not block route finding.
     for (const c of channels) {
-      if (c.pubkey.toLowerCase() === seller.fiberPubkey!.toLowerCase() && BigInt(c.localBalance) < required) {
+      if (c.pubkey.toLowerCase() !== seller.fiberPubkey!.toLowerCase()) continue;
+      if (BigInt(c.localBalance) >= required) {
+        if (!c.enabled) {
+          await platformFiber.updateChannel(c.channelId, true);
+        }
+      } else {
         await platformFiber.updateChannel(c.channelId, false);
       }
     }
