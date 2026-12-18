@@ -75,9 +75,11 @@ export class RailwayProvisioner {
     const serviceId = createData?.serviceCreate?.id as string;
     if (!serviceId) throw new Error("Railway did not return a service id.");
 
-    // Set the Fiber password variable.
+    // Set the Fiber password variable and the auto-accept contribution. A zero
+    // (or tiny) contribution keeps the acceptor from needing its own CKB
+    // balance, so channels can be opened to nodes with empty wallets.
     await gql(token, "mutation VariableCollectionUpsert($input: VariableCollectionUpsertInput!) { variableCollectionUpsert(input: $input) }", {
-      input: { projectId, environmentId, serviceId, variables: { FIBER_SECRET_KEY_PASSWORD: password } }
+      input: { projectId, environmentId, serviceId, variables: { FIBER_SECRET_KEY_PASSWORD: password, FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT: "1" } }
     });
 
     // Create a volume for key persistence (best effort).
