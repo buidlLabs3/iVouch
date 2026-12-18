@@ -5,18 +5,41 @@ import type { UserDocument } from "../models.js";
 import { CkbTestnetClient } from "./ckb-testnet.js";
 import { FiberRpcClient } from "./fiber-rpc.js";
 
-const CHANNEL_FUNDING_SHANNONS = 10_100_000_000_000n; // 10100 CKB (deal amount + reserve buffer)
-const NODE_TOPUP_THRESHOLD_SHANNONS = 150_000_000_000n; // 1500 CKB? actually 150 CKB in shannons = 15_000_000_000; use 150 CKB threshold
-const NODE_TOPUP_AMOUNT_SHANNONS = 200_000_000_000n; // 2000 CKB? should be 200 CKB = 20_000_000_000
-// Correct units: 1 CKB = 100_000_000 shannons.
 const CKB = 100_000_000n;
-const THRESHOLD = 150n * CKB;
-const TOPUP = 200n * CKB;
+const SELLER_TOPUP_THRESHOLD = 300n * CKB;
+const SELLER_TOPUP_AMOUNT = 500n * CKB;
+const PLATFORM_TOPUP_THRESHOLD = 20000n * CKB;
+const PLATFORM_TOPUP_AMOUNT = 50000n * CKB;
+const CHANNEL_BUFFER = 200n * CKB;
 
 export interface ChannelSetupResult {
   ready: boolean;
   reason?: string;
 }
+
+const waitForBalance = async (
+  ckb: CkbTestnetClient,
+  address: string,
+  minimum: bigint,
+  timeoutMs: number
+): Promise<boolean> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const balance = await ckb.getBalance(address);
+      if (BigInt(balance.ckbShannons) >= minimum) return true;
+    } catch {
+      // Keep polling; a transient indexer failure should not abort setup.
+    }
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  try {
+    const balance = await ckb.getBalance(address);
+    return BigInt(balance.ckbShannons) >= minimum;
+  } catch {
+    return false;
+  }
+};
 
 export const ensureSellerChannelReady = async (input: {
   database: Database;
@@ -39,7 +62,10 @@ export const ensureSellerChannelReady = async (input: {
   const platformFiber = new FiberRpcClient(config, platformRpcUrl);
   const ckb = new CkbTestnetClient(config);
 
-  // 1. Top up seller node wallet if needed.
+  const dealAmount = input.dealAmountShannons ?? 10000n * CKB;
+  const required = dealAmount + CHANNEL_BUFFER;
+
+  // 1. Top up the seller node wallet from platform funds when it is low.
   try {
     const nodeInfo = await sellerFiber.getNodeInfo();
     const lock = nodeInfo.defaultFundingLockScript;
@@ -48,55 +74,82 @@ export const ensureSellerChannelReady = async (input: {
       const script = ccc.Script.from({ codeHash: lock.codeHash, hashType: lock.hashType as any, args: lock.args });
       const address = ccc.Address.fromScript(script, client).toString();
       const balance = await ckb.getBalance(address);
-      const ckbBalance = BigInt(balance.ckbShannons);
-      if (ckbBalance < THRESHOLD) {
-        await ckb.sendCkbFromPlatform(address, TOPUP);
-        // Wait briefly for confirmation? Channel open can proceed; balance may lag but funding tx submitted.
-        await new Promise((r) => setTimeout(r, 5000));
+      if (BigInt(balance.ckbShannons) < SELLER_TOPUP_THRESHOLD) {
+        await ckb.sendCkbFromPlatform(address, SELLER_TOPUP_AMOUNT);
+        await waitForBalance(ckb, address, SELLER_TOPUP_THRESHOLD, 60_000);
       }
     }
   } catch (error) {
-    // Non-fatal: continue; channel open may still fail and be retried.
     console.error("seller node top-up failed:", error instanceof Error ? error.message : error);
   }
 
-  // 2. Seller node dials platform.
+  // 2. Top up the platform node wallet from platform funds when it is low, so
+  //    future channels can be opened without manual funding.
+  try {
+    const nodeInfo = await platformFiber.getNodeInfo();
+    const lock = nodeInfo.defaultFundingLockScript;
+    if (lock) {
+      const client = new ccc.ClientPublicTestnet({ url: config.ckbRpcUrl });
+      const script = ccc.Script.from({ codeHash: lock.codeHash, hashType: lock.hashType as any, args: lock.args });
+      const address = ccc.Address.fromScript(script, client).toString();
+      const balance = await ckb.getBalance(address);
+      if (BigInt(balance.ckbShannons) < PLATFORM_TOPUP_THRESHOLD) {
+        await ckb.sendCkbFromPlatform(address, PLATFORM_TOPUP_AMOUNT);
+        await waitForBalance(ckb, address, PLATFORM_TOPUP_THRESHOLD, 60_000);
+      }
+    }
+  } catch (error) {
+    console.error("platform node top-up failed:", error instanceof Error ? error.message : error);
+  }
+
+  // 3. Seller node dials the platform.
   try {
     await sellerFiber.connectPeer(platformPubkey, platformTcp);
-  } catch (error) {
+  } catch {
     // May already be connected; continue.
   }
 
-  // 3. Check for an existing ready channel platform -> seller.
-  const baseAmount = input.dealAmountShannons ?? CHANNEL_FUNDING_SHANNONS;
-  const fundingAmount = baseAmount + 100n * CKB;
-  const fundingHex = "0x" + fundingAmount.toString(16);
-
-  const hasReady = async (): Promise<boolean> => {
+  // 4. Disable channels that cannot cover this deal so they do not block
+  //    route finding (a depleted channel makes max outbound liquidity too low).
+  //    Open a new channel when no ready channel has enough local balance.
+  const fundingHex = "0x" + required.toString(16);
+  const hasReadyWithCapacity = async (): Promise<boolean> => {
     const channels = await platformFiber.listChannels();
-    return channels.some((c) => c.pubkey.toLowerCase() === seller.fiberPubkey!.toLowerCase() && c.state === "ChannelReady");
+    const usable = channels.filter(
+      (c) =>
+        c.pubkey.toLowerCase() === seller.fiberPubkey!.toLowerCase() &&
+        c.state === "ChannelReady" &&
+        BigInt(c.localBalance) >= required
+    );
+    // Disable depleted channels to the same seller so they stop blocking.
+    for (const c of channels) {
+      if (c.pubkey.toLowerCase() === seller.fiberPubkey!.toLowerCase() && BigInt(c.localBalance) < required) {
+        await platformFiber.updateChannel(c.channelId, false);
+      }
+    }
+    return usable.length > 0;
   };
-  if (await hasReady()) {
+
+  if (await hasReadyWithCapacity()) {
     return { ready: true };
   }
 
-  // 4. Open channel from platform to seller.
+  // 5. Open a new channel from platform to seller with enough capacity.
   try {
     await platformFiber.openChannel(seller.fiberPubkey, fundingHex);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    // If channel already opening, ignore.
     if (!msg.toLowerCase().includes("already") && !msg.toLowerCase().includes("duplicate")) {
-      // still try polling
+      // Still poll; the channel may be opening.
     }
   }
 
-  // 5. Poll for ChannelReady (up to 90s).
-  const deadline = Date.now() + 90_000;
+  // 6. Poll for a ChannelReady channel with enough capacity.
+  const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
-    if (await hasReady()) return { ready: true };
+    if (await hasReadyWithCapacity()) return { ready: true };
     await new Promise((r) => setTimeout(r, 5000));
   }
-  if (await hasReady()) return { ready: true };
+  if (await hasReadyWithCapacity()) return { ready: true };
   return { ready: false, reason: "channel_not_ready" };
 };

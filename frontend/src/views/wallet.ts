@@ -165,17 +165,8 @@ export const renderWallet = (host: HTMLElement): void => {
           listEl.append(row);
           count += 1;
         }
-        try {
-          const payments = await api.fiberPayments();
-          for (const p of payments.slice(0, 8)) {
-            const row = el("div", { class: "kv" }, [
-              el("span", { class: "k small mono", text: String(p.paymentHash).slice(0, 10) + "…" }),
-              el("span", { class: "v small", text: String(p.status) })
-            ]);
-            listEl.append(row);
-            count += 1;
-          }
-        } catch { /* ignore */ }
+        // Only this user's deal activity is shown; Fiber network payments
+        // from other deals are not listed here.
         if (count === 0) {
           if (statusEl) statusEl.textContent = "No activity yet.";
         } else {

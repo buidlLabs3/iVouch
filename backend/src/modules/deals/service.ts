@@ -726,7 +726,7 @@ export class DealService {
     await this.database.transaction(async (session) => {
       await this.database.collections.deals.updateOne(
         { _id: dealId },
-        { $set: { payoutAttempts: 0, payoutFailureReason: null, updatedAt: new Date() } },
+        { $set: { payoutAttempts: 0, payoutFailureReason: null, payoutPaymentHash: null, updatedAt: new Date() } },
         { session }
       );
       await addAuditLog(this.database.collections, session, "user:" + user.userId.toHexString(), "DEAL", dealId, "FIBER_PAYOUT_RETRY_REQUESTED", {});

@@ -287,7 +287,7 @@ const handlePayoutFailure = async (
   await database.transaction(async (session) => {
     await database.collections.deals.updateOne(
       { _id: deal._id },
-      { $set: { payoutAttempts: attempt, payoutFailureReason: detail, updatedAt: new Date() } },
+      { $set: { payoutAttempts: attempt, payoutFailureReason: detail, payoutPaymentHash: null, updatedAt: new Date() } },
       { session }
     );
     await addAuditLog(database.collections, session, "system:fiber-payout-worker", "DEAL", deal._id,

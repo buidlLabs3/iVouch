@@ -131,10 +131,24 @@ export class FiberRpcClient implements PayoutPort {
   }
 
   public async openChannel(pubkey: string, fundingAmountHex: string): Promise<string> {
-    const result = await this.call("open_channel", [{ pubkey, funding_amount: fundingAmountHex, public: true }]);
+    const result = await this.call("open_channel", [{
+      pubkey,
+      funding_amount: fundingAmountHex,
+      public: true,
+      max_tlc_value_in_flight: "0xffffffffffffffffffffffffffffffff",
+      max_tlc_number_in_flight: "0x7d"
+    }]);
     const root = z.record(z.string(), z.unknown()).parse(result);
     const temp = root["temporary_channel_id"];
     return typeof temp === "string" ? temp : "";
+  }
+
+  public async updateChannel(channelId: string, enabled: boolean): Promise<void> {
+    try {
+      await this.call("update_channel", [{ channel_id: channelId, enabled }]);
+    } catch {
+      // Best-effort: a missing channel or offline peer must not abort setup.
+    }
   }
 
   public async getNodePubkey(): Promise<string | null> {
@@ -164,7 +178,7 @@ export class FiberRpcClient implements PayoutPort {
     }
   }
 
-  public async listChannels(): Promise<Array<{ localBalance: string; remoteBalance: string; state: string; pubkey: string }>> {
+  public async listChannels(): Promise<Array<{ channelId: string; localBalance: string; remoteBalance: string; state: string; pubkey: string }>> {
     try {
       const result = await this.call("list_channels", [{}]);
       const root = z.record(z.string(), z.unknown()).parse(result);
@@ -176,7 +190,9 @@ export class FiberRpcClient implements PayoutPort {
           ? String((state as Record<string, unknown>)["state_name"])
           : "";
         const pubkey = typeof record["pubkey"] === "string" ? record["pubkey"] : "";
+        const channelId = typeof record["channel_id"] === "string" ? record["channel_id"] : "";
         return {
+          channelId,
           localBalance: typeof record["local_balance"] === "string" ? record["local_balance"] : "0x0",
           remoteBalance: typeof record["remote_balance"] === "string" ? record["remote_balance"] : "0x0",
           state: stateName,
