@@ -1,4 +1,5 @@
-import { banner, el, field, setBusy, toast } from "../dom.js";
+import { banner, copy, el, setBusy, toast } from "../dom.js";
+import { icons } from "../icons.js";
 import { navigate } from "../router.js";
 import { refreshUser, session } from "../state.js";
 import type { Wallet } from "../api.js";
@@ -6,14 +7,14 @@ import type { Wallet } from "../api.js";
 export const renderProfile = async (host: HTMLElement): Promise<void> => {
   const { api, user } = session();
 
-  const name = el("input", { attrs: { placeholder: "your_handle", maxlength: 24, autocomplete: "off", autocapitalize: "none" } });
+  const name = el("input", { class: "profile-input", attrs: { placeholder: "your_handle", maxlength: 24, autocomplete: "off", autocapitalize: "none" } });
   name.value = user.vouchName ?? "";
-  const fiber = el("input", { attrs: { placeholder: "0x02… compressed pubkey", maxlength: 66, autocomplete: "off", autocapitalize: "none" } });
+  const fiber = el("input", { class: "profile-input profile-input-mono", attrs: { placeholder: "0x02… compressed pubkey", maxlength: 66, autocomplete: "off", autocapitalize: "none" } });
   fiber.value = user.fiberPubkey ?? "";
 
-  const walletsHost = el("div", { class: "stack" });
-  const newWalletInput = el("input", { attrs: { placeholder: "ckt1… testnet address", maxlength: 128, autocomplete: "off", autocapitalize: "none" } });
-  const addWalletBtn = el("button", { class: "btn btn-secondary", text: "Add wallet" });
+  const walletsHost = el("div", { class: "profile-wallets" });
+  const newWalletInput = el("input", { class: "profile-input profile-input-mono", attrs: { placeholder: "ckt1… testnet address", maxlength: 128, autocomplete: "off", autocapitalize: "none" } });
+  const addWalletBtn = el("button", { class: "mini-btn", text: "Add", attrs: { type: "button" } });
 
   const telegramWallet = (user.wallets ?? []).find((wallet) => wallet.type === "telegram") ?? {
     id: "telegram:" + user.telegramId,
@@ -32,18 +33,11 @@ export const renderProfile = async (host: HTMLElement): Promise<void> => {
 
   const renderWallets = (): void => {
     walletsHost.replaceChildren(
-      el("div", { class: "check-row" }, [
-        el("span", { class: "check-dot check-ok", text: "✓" }),
-        el("div", { class: "grow" }, [
-          el("span", { text: "Telegram (default wallet)" }),
-          el("small", { text: "@" + (user.telegramUsername ?? user.telegramId) })
-        ])
-      ]),
       ...ckbWallets.map((wallet, index) =>
-        el("div", { class: "check-row" }, [
-          el("span", { class: "check-dot " + (wallet.address === primaryAddress ? "check-ok" : "check-missing"), text: wallet.address === primaryAddress ? "✓" : "·" }),
+        el("div", { class: "profile-wallet-row" }, [
+          el("span", { class: "profile-wallet-dot " + (wallet.address === primaryAddress ? "is-primary" : ""), text: wallet.address === primaryAddress ? "✓" : "·" }),
           el("div", { class: "grow" }, [
-            el("span", { text: wallet.label ?? ("CKB wallet " + (index + 1)) }),
+            el("span", { class: "profile-wallet-label", text: wallet.label ?? ("CKB wallet " + (index + 1)) }),
             el("small", { class: "mono", text: wallet.address })
           ]),
           el("div", { class: "row-actions" }, [
@@ -55,7 +49,7 @@ export const renderProfile = async (host: HTMLElement): Promise<void> => {
         ])
       ),
       ckbWallets.length === 0
-        ? el("p", { class: "muted small", text: "No manual CKB wallets yet. Add one to buy or sell." })
+        ? el("p", { class: "muted small", text: "No CKB wallets yet. Add one to buy or sell." })
         : el("span", { class: "hidden" })
     );
   };
@@ -78,26 +72,9 @@ export const renderProfile = async (host: HTMLElement): Promise<void> => {
   });
 
   const errors = el("div", { class: "stack" });
-  const save = el("button", { class: "btn btn-primary btn-block", text: "Save profile" });
+  const save = el("button", { class: "btn btn-primary btn-block profile-save", text: "Save profile" });
 
-  const checklist = el("div", { class: "checklist" }, [
-    el("div", { class: "check-row" }, [
-      el("span", { class: "check-dot check-ok", text: "✓" }),
-      el("div", { class: "grow" }, [el("span", { text: "Telegram account" }), el("small", { text: "@" + (user.telegramUsername ?? "connected") })])
-    ]),
-    el("div", { class: "check-row" }, [
-      el("span", { class: "check-dot " + (user.vouchName ? "check-ok" : "check-missing"), text: user.vouchName ? "✓" : "!" }),
-      el("div", { class: "grow" }, [el("span", { text: "Public Vouch name" }), el("small", { text: "Shown on your listings" })])
-    ]),
-    el("div", { class: "check-row" }, [
-      el("span", { class: "check-dot " + (primaryAddress ? "check-ok" : "check-missing"), text: primaryAddress ? "✓" : "!" }),
-      el("div", { class: "grow" }, [el("span", { text: "Primary CKB wallet" }), el("small", { text: "Needed to buy or sell" })])
-    ]),
-    el("div", { class: "check-row" }, [
-      el("span", { class: "check-dot check-ok", text: "✓" }),
-      el("div", { class: "grow" }, [el("span", { text: "Payout mode" }), el("small", { text: user.fiberPubkey ? "Fiber invoice address (registered)" : "Fiber invoice address (pending)" })])
-    ])
-  ]);
+  const initials = (user.vouchName ?? user.firstName ?? "?").slice(0, 2).toUpperCase();
 
   save.addEventListener("click", () => {
     void (async () => {
@@ -124,43 +101,65 @@ export const renderProfile = async (host: HTMLElement): Promise<void> => {
       errors.replaceChildren();
       try {
         await api.updateProfile(patch);
-        const updated = await refreshUser();
+        await refreshUser();
         toast("Profile saved", "success");
         void renderProfile(host);
-        return updated;
       } catch (error) {
         errors.append(banner("error", "Could not save profile", error instanceof Error ? error.message : "Try again."));
         setBusy(save, false);
-        return null;
       }
     })();
   });
 
+  const ckbDisplay = primaryAddress ?? "";
+
   host.replaceChildren(
-    el("div", { class: "identity" }, [
-      user.photoUrl
-        ? el("img", { class: "avatar avatar-img", attrs: { src: user.photoUrl, alt: user.vouchName ?? user.firstName } })
-        : el("span", { class: "avatar", text: (user.vouchName ?? user.firstName).slice(0, 1).toUpperCase() }),
-      el("div", {}, [
-        el("strong", { text: user.vouchName ?? user.firstName }),
-        el("span", { class: "muted small", text: "@" + (user.vouchName ?? user.telegramUsername ?? "telegram") })
+    el("div", { class: "profile-user" }, [
+      el("div", { class: "profile-avatar" }, [
+        user.photoUrl
+          ? el("img", { class: "profile-avatar-img", attrs: { src: user.photoUrl, alt: user.vouchName ?? user.firstName } })
+          : el("span", { class: "profile-avatar-initials", text: initials }),
+        el("button", { class: "profile-avatar-camera", attrs: { type: "button", "aria-label": "Change photo" } }, [
+          el("span", { class: "profile-camera-icon", html: cameraSvg })
+        ])
+      ]),
+      el("div", { class: "profile-user-info" }, [
+        el("strong", { class: "profile-name", text: "@" + (user.vouchName ?? user.firstName ?? "") }),
+        el("span", { class: "profile-handle", text: "Telegram · @" + (user.telegramUsername ?? user.telegramId) })
       ])
     ]),
-    el("section", { class: "card" }, [
-      el("div", { class: "card-title" }, [el("h2", { text: "Readiness" })]),
-      checklist,
-      el("p", { class: "muted small", text: "Vouch never holds your keys. It only checks that the address and node key you register match what you sign with." })
-    ]),
-    el("section", { class: "card stack" }, [
-      el("h2", { text: "Payout setup" }),
-      field(name, "Vouch name", "Lowercase letters, numbers, underscore. 3–24 characters."),
-      el("button", { class: "mini-btn", text: "Reset to Telegram name", attrs: { type: "button" }, on: { click: () => { name.value = (user.telegramUsername ?? user.firstName).toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 24); } } }),
-      el("div", { class: "field" }, [
-        el("span", { class: "field-label", text: "Wallets" }),
+    el("section", { class: "profile-card" }, [
+      el("div", { class: "profile-field" }, [
+        el("div", { class: "profile-field-head" }, [
+          el("span", { class: "profile-field-label", text: "Username" })
+        ]),
+        el("div", { class: "profile-input-wrap" }, [
+          el("span", { class: "profile-input-icon", html: icons.person }),
+          name
+        ])
+      ]),
+      el("div", { class: "profile-field" }, [
+        el("div", { class: "profile-field-head" }, [
+          el("span", { class: "profile-field-label", text: "CKB address" }),
+          el("span", { class: "profile-badge profile-badge-green", text: "Primary" })
+        ]),
+        el("div", { class: "profile-input-wrap" }, [
+          el("input", { class: "profile-input profile-input-mono", attrs: { readonly: "true", value: shortAddr(ckbDisplay) } }),
+          el("button", { class: "profile-copy-btn", attrs: { type: "button", "aria-label": "Copy CKB address" }, html: icons.copy, on: { click: () => void copy(ckbDisplay, "CKB address copied") } })
+        ]),
         walletsHost,
         el("div", { class: "row", attrs: { style: "gap: 8px; margin-top: 8px;" } }, [newWalletInput, addWalletBtn])
       ]),
-      field(fiber, "Fiber invoice address", "Your Fiber invoice address. Vouch fills this in automatically on login. Leave it as-is to receive payouts over Fiber."),
+      el("div", { class: "profile-field" }, [
+        el("div", { class: "profile-field-head" }, [
+          el("span", { class: "profile-field-label", text: "Fiber invoice address" }),
+          el("span", { class: "profile-badge", text: "Payout" })
+        ]),
+        el("div", { class: "profile-input-wrap" }, [
+          fiber,
+          el("button", { class: "profile-copy-btn", attrs: { type: "button", "aria-label": "Copy fiber address" }, html: icons.copy, on: { click: () => void copy(fiber.value, "Fiber address copied") } })
+        ])
+      ]),
       errors,
       save
     ]),
@@ -173,3 +172,11 @@ export const renderProfile = async (host: HTMLElement): Promise<void> => {
       : el("span", { class: "hidden" })
   );
 };
+
+function shortAddr(value: string): string {
+  if (!value) return "";
+  if (value.length <= 22) return value;
+  return value.slice(0, 12) + "..." + value.slice(-10);
+}
+
+const cameraSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';

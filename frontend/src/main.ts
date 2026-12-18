@@ -36,7 +36,7 @@ const host = (): HTMLElement => document.getElementById("app") as HTMLElement;
 
 const TITLES: Record<string, string> = {
   deals: "Deals",
-  me: "You",
+  me: "Profile",
   new: "New listing",
   edit: "Edit listing",
   listing: "Listing",
@@ -81,7 +81,9 @@ const topbar = (parts: string[]): HTMLElement => {
       ? el("button", { class: "topbar-shield", html: icons.shield, attrs: { type: "button", "aria-label": "Verified" } })
       : isListing
         ? el("button", { class: "topbar-share", html: icons.share, attrs: { type: "button", "aria-label": "Share", id: "topbar-share" } })
-        : el("button", { class: "topbar-profile", attrs: { type: "button", "aria-label": "Profile" }, on: { click: () => navigate("/me") } }, [
+        : parts[0] === "me"
+          ? el("button", { class: "topbar-shield", html: icons.shield, attrs: { type: "button", "aria-label": "Verified" } })
+          : el("button", { class: "topbar-profile", attrs: { type: "button", "aria-label": "Profile" }, on: { click: () => navigate("/me") } }, [
             session().user.photoUrl
               ? el("img", { class: "topbar-profile-avatar", attrs: { src: session().user.photoUrl, alt: "Profile" } })
               : el("span", { html: icons.person })
