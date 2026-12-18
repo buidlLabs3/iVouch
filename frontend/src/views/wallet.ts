@@ -100,6 +100,11 @@ export const renderWallet = (host: HTMLElement): void => {
       el("h2", { text: "Activity" }),
       el("p", { class: "muted small", text: "Loading…", attrs: { id: "wallet-activity-status" } }),
       el("div", { class: "stack", attrs: { id: "wallet-activity-list" } })
+    ]),
+    el("div", { class: "card", attrs: { id: "wallet-fiber-history" } }, [
+      el("h2", { text: "Fiber network transaction history" }),
+      el("p", { class: "muted small", text: "Loading…", attrs: { id: "wallet-fiber-status" } }),
+      el("div", { class: "stack", attrs: { id: "wallet-fiber-list" } })
     ])
   );
 
@@ -171,6 +176,32 @@ export const renderWallet = (host: HTMLElement): void => {
           if (statusEl) statusEl.textContent = "No activity yet.";
         } else {
           if (statusEl) statusEl.textContent = "";
+        }
+      }
+
+      // Fiber network transaction history (all payments on the hub node).
+      const fiberStatusEl = document.getElementById("wallet-fiber-status");
+      const fiberListEl = document.getElementById("wallet-fiber-list");
+      if (fiberListEl) {
+        fiberListEl.replaceChildren();
+        let fCount = 0;
+        try {
+          const payments = await api.fiberPayments();
+          for (const p of payments.slice(0, 20)) {
+            const row = el("div", { class: "kv" }, [
+              el("span", { class: "k small mono", text: String(p.paymentHash).slice(0, 10) + "…" }),
+              el("span", { class: "v small", text: String(p.status) })
+            ]);
+            fiberListEl.append(row);
+            fCount += 1;
+          }
+        } catch {
+          // ignore
+        }
+        if (fCount === 0) {
+          if (fiberStatusEl) fiberStatusEl.textContent = "No Fiber payments recorded yet.";
+        } else {
+          if (fiberStatusEl) fiberStatusEl.textContent = "";
         }
       }
     } catch {
