@@ -227,8 +227,17 @@ const processPayout = async (
       try {
         paymentHash = fresh.payoutPaymentHash ?? await payout.payInvoice(fresh.payoutInvoice);
       } catch (error) {
-        await handlePayoutFailure(database, queues, fresh, error instanceof Error ? error.message : "Fiber payment submission failed", notifier, arbiterTelegramId);
-        return;
+        const message = error instanceof Error ? error.message : "Fiber payment submission failed";
+        // Fiber rejects re-paying an invoice that already succeeded. Recover the
+        // existing payment hash from the error text and continue to confirmation
+        // instead of treating this as a failure.
+        const alreadyMatch = message.match(/already exists[^]*?Hash256\((0x[0-9a-fA-F]{64})\)[^]*?Success/i);
+        if (alreadyMatch) {
+          paymentHash = alreadyMatch[1] as string;
+        } else {
+          await handlePayoutFailure(database, queues, fresh, message, notifier, arbiterTelegramId);
+          return;
+        }
       }
       await database.transaction(async (session) => {
         const updated = await database.collections.deals.updateOne(

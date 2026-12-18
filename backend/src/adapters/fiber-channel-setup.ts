@@ -63,7 +63,12 @@ export const ensureSellerChannelReady = async (input: {
   const ckb = new CkbTestnetClient(config);
 
   const dealAmount = input.dealAmountShannons ?? 10000n * CKB;
-  const required = dealAmount + CHANNEL_BUFFER;
+  // A channel is usable when its local balance covers the deal plus a small
+  // fee buffer. Fiber's funding transaction consumes ~99 CKB, so the resulting
+  // channel balance is slightly below the requested funding amount; require
+  // only deal + 50 CKB to avoid rejecting usable channels by a hair.
+  const required = dealAmount + 50n * CKB;
+  const fundingAmount = dealAmount + CHANNEL_BUFFER;
 
   // 1. Top up the seller node wallet from platform funds when it is low.
   try {
@@ -120,7 +125,7 @@ export const ensureSellerChannelReady = async (input: {
   // 4. Disable channels that cannot cover this deal so they do not block
   //    route finding (a depleted channel makes max outbound liquidity too low).
   //    Open a new channel when no ready channel has enough local balance.
-  const fundingHex = "0x" + required.toString(16);
+  const fundingHex = "0x" + fundingAmount.toString(16);
   const hasReadyWithCapacity = async (): Promise<boolean> => {
     const channels = await platformFiber.listChannels();
     const usable = channels.filter(
