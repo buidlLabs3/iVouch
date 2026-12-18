@@ -60,9 +60,9 @@ The client always sends a fresh `X-Telegram-Init-Data` header plus the short-liv
 
 ## Testnet setup
 
-Escrow deal creation intentionally fails closed until the Rust lock is deployed and configured. See [contracts/deploy.md](contracts/deploy.md) and [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md). `ESCROW_SCRIPT_CODE_HASH`, `ESCROW_CELL_DEP_TX_HASH`, `ESCROW_CELL_DEP_INDEX`, `ESCROW_PLATFORM_LOCK_HASH`, and `ESCROW_SCRIPT_HASH_TYPE` must be populated after deployment. The platform key used to produce its co-signature must stay outside this repository and the app container.
+Escrow deal creation intentionally fails closed until the Rust lock is deployed and configured. `ESCROW_SCRIPT_CODE_HASH`, `ESCROW_CELL_DEP_TX_HASH`, `ESCROW_CELL_DEP_INDEX`, `ESCROW_PLATFORM_LOCK_HASH`, and `ESCROW_SCRIPT_HASH_TYPE` must be populated after deployment. The platform key used to produce its co-signature must stay outside this repository and the app container.
 
-Every buyer and seller needs a CKB testnet address; direct releases need nothing else. A Fiber node public key and an exact-amount RUSD invoice are optional and only required when a dispute is resolved with a platform-signed release, which the platform Fiber node settles. That topology is described in [docs/EVALUATION.md](docs/EVALUATION.md).
+Every buyer and seller needs a CKB testnet address; direct releases need nothing else. A Fiber node public key and an exact-amount RUSD invoice are optional and only required when a dispute is resolved with a platform-signed release, which the platform Fiber node settles. 
 
 ## API outline
 
@@ -80,8 +80,3 @@ Full route contracts are served at `/openapi.json`. Highlights:
 
 All POST requests that create deals, payments, releases, or disputes require an `Idempotency-Key` header. See route schemas under `backend/src/modules` for request shapes.
 
-## Reproduction notes
-
-See [docs/EVALUATION.md](docs/EVALUATION.md) for local startup, the webhook step, testnet prerequisites, and the full e2e demo procedure. The demo script needs two funded testnet CKB accounts with RUSD and a deployed escrow; no Fiber node is required for the direct settlement path. It prints transaction hashes only after the full flow succeeds; it does not print auth data or private keys.
-
-The escrow state machine and transaction checks are summarized in [contracts/deploy.md](contracts/deploy.md). Current external prerequisites and known limits are listed in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
