@@ -62,7 +62,7 @@ const main = async (): Promise<void> => {
       "add",
       "--image", FIBER_IMAGE,
       "--service", serviceName,
-      "--variables", `FIBER_SECRET_KEY_PASSWORD=${FIBER_PASSWORD},FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT=1`,
+      "--variables", `FIBER_SECRET_KEY_PASSWORD=${FIBER_PASSWORD},FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT=10000000000`,
       "--json"
     ], workDir);
 

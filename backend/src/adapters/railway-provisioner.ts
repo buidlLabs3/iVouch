@@ -79,7 +79,7 @@ export class RailwayProvisioner {
     // (or tiny) contribution keeps the acceptor from needing its own CKB
     // balance, so channels can be opened to nodes with empty wallets.
     await gql(token, "mutation VariableCollectionUpsert($input: VariableCollectionUpsertInput!) { variableCollectionUpsert(input: $input) }", {
-      input: { projectId, environmentId, serviceId, variables: { FIBER_SECRET_KEY_PASSWORD: password, FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT: "1" } }
+      input: { projectId, environmentId, serviceId, variables: { FIBER_SECRET_KEY_PASSWORD: password, FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT: "10000000000" } }
     });
 
     // Create a volume for key persistence (best effort).

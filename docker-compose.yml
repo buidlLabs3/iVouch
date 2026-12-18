@@ -55,7 +55,7 @@ services:
         condition: service_completed_successfully
     environment:
       FIBER_SECRET_KEY_PASSWORD: ${FIBER_SECRET_KEY_PASSWORD:-local-vouch-fiber-password}
-      FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT: ${FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT:-1}
+      FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT: ${FIBER_AUTO_ACCEPT_CHANNEL_CKB_FUNDING_AMOUNT:-10000000000}
       RUST_LOG: info
     volumes:
       - fnn-data:/fiber
