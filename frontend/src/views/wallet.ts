@@ -106,8 +106,12 @@ export const renderWallet = (host: HTMLElement): void => {
   const applyBalance = (ckbShannons: string, _rusdAmount: string, fiberShannons?: string): void => {
     const ckbStr = ckbFromShannons(ckbShannons);
     const fiberStr = ckbFromShannons(fiberShannons ?? "0");
-    balanceAmountEl.textContent = money(ckbStr) + " CKB";
-    balanceRowEl.textContent = ckbStr + " CKB";
+    // The general balance includes both the on-chain wallet balance and the
+    // off-chain Fiber channel balance, so a seller sees received Fiber funds.
+    const totalShannons = (BigInt(ckbShannons || "0") + BigInt(fiberShannons ?? "0")).toString();
+    const totalStr = ckbFromShannons(totalShannons);
+    balanceAmountEl.textContent = money(totalStr) + " CKB";
+    balanceRowEl.textContent = totalStr + " CKB";
     ckbCardAmountEl.textContent = ckbStr + " CKB";
     fiberCardAmountEl.textContent = fiberStr + " CKB";
   };

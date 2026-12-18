@@ -808,10 +808,16 @@ export const renderDeal = async (host: HTMLElement, id: string): Promise<void> =
     // Fiber network transaction history
     const history = el("div", { class: "stack" }, []);
     history.append(el("h3", { class: "muted small", text: "Fiber network transaction history" }));
-    if (fiberPayments.length === 0) {
-      history.append(el("p", { class: "muted small", text: "No Fiber payments recorded on the hub node yet." }));
+    // Only show payments that belong to this deal. When a payout succeeded,
+    // failed attempts from earlier retries are hidden so the history reflects
+    // the final outcome.
+    const relevantPayments = deal.payoutPaymentHash
+      ? fiberPayments.filter((p) => String(p.paymentHash).toLowerCase() === String(deal.payoutPaymentHash).toLowerCase())
+      : fiberPayments.filter((p) => String(p.status).toLowerCase() !== "failed" && String(p.status).toLowerCase() !== "cancelled");
+    if (relevantPayments.length === 0) {
+      history.append(el("p", { class: "muted small", text: deal.payoutPaymentHash ? "No payment record for this deal yet." : "No successful Fiber payments recorded on the hub node yet." }));
     } else {
-      for (const p of fiberPayments) {
+      for (const p of relevantPayments) {
         const row = el("div", { class: "kv" }, [
           el("span", { class: "k mono small", text: String(p.paymentHash).slice(0, 12) + "…" }),
           el("span", { class: "v", text: String(p.status) + (p.failedError ? " · " + p.failedError : "") })
